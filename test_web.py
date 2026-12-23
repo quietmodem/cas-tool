@@ -470,18 +470,32 @@ class MockPool(BaseHTTPRequestHandler):
                  "poster_url": "https://img.example/x.jpg",
                  "release_date": "2024-05-01"}], "total": 2}})
         if path == "/api/v1/search":
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            if not qs.get("q"):
+                return self._json({"detail": [{"type": "missing",
+                    "loc": ["query", "q"], "msg": "Field required"}]}, status=422)
             return self._json({"items": [
-                {"tmdb_id": 101, "title": "测试剧", "media_type": "tv"}],
-                "total": 1})
+                {"tmdb_id": 101, "title": "测试剧", "media_type": "tv",
+                 "year": 2025, "in_pool": True, "episodes_with_source": 2,
+                 "total_episodes": 2, "gap": 0, "poster_url": "/p1.jpg"}],
+                "degraded": False, "source": "pool", "tmdb_ready": True})
         if path == "/api/v1/series/101":
-            return self._json({"data": {"title": "测试剧", "media_type": "tv",
-                "seasons": [{"season_number": 1, "episodes": [
-                    {"episode_number": 1, "sources": [
-                        {"entry_id": 9001, "file_name": "测试剧.S01E01.mkv",
-                         "size": 1234567, "quality": "4K"}]},
-                    {"episode_number": 2, "sources": [
-                        {"entry_id": 9002, "file_name": "测试剧.S01E02.mkv",
-                         "size": 2345678, "quality": "4K"}]}]}]}})
+            return self._json({
+                "series": {"series_id": 11, "tmdb_id": 101, "media_type": "tv",
+                           "title": "测试剧", "year": 2025, "overview": "简介",
+                           "episode_count": 2, "with_source": 2,
+                           "poster_url": "/p1.jpg"},
+                "seasons": [1], "season_stats": [
+                    {"season": 1, "episodes": 2, "with_source": 2}],
+                "season": 1,
+                "episodes": [
+                    {"episode": 1, "state": "available", "dead_count": 0,
+                     "sources": [{"entry_id": 9001, "variant": "4K",
+                                  "size": 1234567, "uploader": "u1"}]},
+                    {"episode": 2, "state": "available", "dead_count": 0,
+                     "sources": [{"entry_id": 9002, "variant": "4K",
+                                  "size": 2345678, "uploader": "u1"}]}],
+                "meta_stale": False})
         if path == "/api/v1/issues/tok9001.cas":
             data = POOL_CAS[9001]
             self.send_response(200)
@@ -1460,10 +1474,13 @@ def main():
     st, d, _ = req("GET", base + "/api/pool/search?q=" + urllib.parse.quote("测试剧"))
     check("共享池搜索", d["ok"] and len(d["data"]["items"]) == 1, d)
     st, d, _ = req("GET", base + "/api/pool/series?tmdb_id=101&media_type=tv")
-    check("共享池详情递归收集源", d["ok"] and len(d["data"]["entries"]) == 2
+    check("共享池详情按季集解析源", d["ok"] and len(d["data"]["entries"]) == 2
           and d["data"]["entries"][0]["entry_id"] == 9001
           and d["data"]["entries"][0]["season"] == 1
-          and d["data"]["entries"][1]["episode"] == 2, d)
+          and d["data"]["entries"][1]["episode"] == 2
+          and "S01E01" in d["data"]["entries"][0]["name"]
+          and d["data"]["meta"]["title"] == "测试剧"
+          and d["data"]["seasons"] == [1], d)
     st, d, _ = req("POST", base + "/api/pool/issue", {"entry_ids": [9001]})
     check("共享池单取 CAS(下载地址)", d["ok"] and len(d["data"]["items"]) == 1
           and d["data"]["items"][0]["info"]["name"] == "测试剧.S01E01.mkv"

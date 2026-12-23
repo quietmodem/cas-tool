@@ -39,7 +39,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.27.1"
+VERSION = "2.27.2"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1388,9 +1388,10 @@ def _pool_norm_item(base, x):
             "rating": _pool_pick(x, ("rating", "vote_average", "score")),
             "overview": str(_pool_pick(x, ("overview", "description",
                                            "intro", "summary"), "") or ""),
-            "episode_count": _pool_pick(x, ("episode_count", "total_episodes",
-                                            "episodes_with_source",
-                                            "episodesWithSource"))}
+            "episode_count": _pool_pick(x, ("with_source", "episodes_with_source",
+                                            "episodesWithSource", "episode_count",
+                                            "total_episodes")),
+            "in_pool": x.get("in_pool", True)}
 
 
 def pool_catalog(page=1, limit=60):
@@ -1409,26 +1410,8 @@ def pool_catalog(page=1, limit=60):
 
 def pool_search(q):
     base, _cid = _pool_cfg()
-    data = None
-    last_err = None
-    attempts = [("GET", {key: q}) for key in ("query", "keyword", "q", "name", "kw", "title")]
-    attempts += [("GET", {"query": q, "limit": 50}),
-                 ("POST", {"query": q}), ("POST", {"keyword": q})]
-    for method, params in attempts:
-        try:
-            if method == "GET":
-                data = pool_request("GET", "/api/v1/search", query=params,
-                                    diag_key="search")
-            else:
-                data = pool_request("POST", "/api/v1/search", json_body=params,
-                                    diag_key="search")
-            break
-        except ValueError as e:
-            last_err = e
-            if "频繁" in str(e) or "授权" in str(e):
-                raise
-    if data is None:
-        raise last_err or ValueError("搜索失败")
+    data = pool_request("GET", "/api/v1/search", query={"q": q},
+                        diag_key="search")
     items, total, _hm = _pool_list_and_total(data)
     out = [y for y in (_pool_norm_item(base, x) for x in items) if y]
     return {"items": out, "total": total}
@@ -1464,16 +1447,44 @@ def _pool_collect_entries(node, out, season_hint=None, episode_hint=None, depth=
             _pool_collect_entries(v, out, season_hint, episode_hint, depth + 1)
 
 
-def pool_series(tmdb_id, media_type):
+def pool_series(tmdb_id, media_type, season=None):
     base, _cid = _pool_cfg()
     path = "/api/v1/series/" + urllib.parse.quote(str(tmdb_id), safe="")
-    data = pool_request("GET", path,
-                        query={"media_type": media_type or ""},
-                        diag_key="series")
+    query = {"media_type": media_type or "", "limit": 1000, "page_size": 1000}
+    if season not in (None, ""):
+        query["season"] = season
+    data = pool_request("GET", path, query=query, diag_key="series")
     inner = _pool_unwrap(data)
-    meta = _pool_norm_item(base, inner) if isinstance(inner, dict) else None
+    meta = None
+    seasons = []
     entries = []
-    _pool_collect_entries(inner, entries)
+    if isinstance(inner, dict) and isinstance(inner.get("episodes"), list):
+        if isinstance(inner.get("series"), dict):
+            meta = _pool_norm_item(base, inner["series"])
+        seasons = [s for s in (inner.get("seasons") or [])
+                   if isinstance(s, (int, float))]
+        cur_season = inner.get("season")
+        for ep in inner["episodes"]:
+            if not isinstance(ep, dict):
+                continue
+            ep_no = ep.get("episode")
+            for s in (ep.get("sources") or []):
+                if not isinstance(s, dict) or s.get("entry_id") is None:
+                    continue
+                variant = str(s.get("variant") or "")
+                label = "S%02dE%02d" % (int(cur_season or 0), int(ep_no or 0)) \
+                    if ep_no is not None else "条目"
+                entries.append({
+                    "entry_id": s["entry_id"],
+                    "name": label + (" · " + variant if variant else ""),
+                    "size": s.get("size"),
+                    "quality": variant,
+                    "season": cur_season,
+                    "episode": ep_no,
+                })
+    else:
+        meta = _pool_norm_item(base, inner) if isinstance(inner, dict) else None
+        _pool_collect_entries(inner, entries)
     # 去重(同一 entry_id 只留一份)
     seen = set()
     uniq = []
@@ -1483,7 +1494,8 @@ def pool_series(tmdb_id, media_type):
         seen.add(e["entry_id"])
         uniq.append(e)
     uniq.sort(key=lambda e: (e["season"] or 0, e["episode"] or 0, e["name"]))
-    return {"meta": meta, "entries": uniq}
+    cur = inner.get("season") if isinstance(inner, dict) else None
+    return {"meta": meta, "entries": uniq, "seasons": seasons, "season": cur}
 
 
 def _pool_cas_item(raw, fallback_name=""):
@@ -1739,7 +1751,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.ok(pool_search((qs.get("q") or [""])[0]))
             if path == "/api/pool/series":
                 return self.ok(pool_series((qs.get("tmdb_id") or [""])[0],
-                                           (qs.get("media_type") or [""])[0]))
+                                           (qs.get("media_type") or [""])[0],
+                                           (qs.get("season") or [""])[0]))
             if path == "/api/pool/diag":
                 return self.ok(_POOL_DIAG)
             if path == "/api/list":
@@ -2940,7 +2953,7 @@ function renderPoolGrid(){
     +(it.poster? '<img src="'+esc(it.poster)+'" referrerpolicy="no-referrer" loading="lazy" style="width:104px;height:156px;object-fit:cover;border-radius:6px;background:#ddd" onerror="this.style.display=\'none\'">' : '<div style="width:104px;height:156px;border-radius:6px;background:#ddd"></div>')
     +'<div style="font-size:.85em;margin-top:4px">'+esc(it.title)+'</div>'
     +'<div class=mut style="font-size:.8em">'+esc(it.year||'')+(it.media_type==='tv'?' · 剧集':' · 电影')
-    +(it.episode_count? ' · '+esc(it.episode_count)+' 集':'')
+    +(it.in_pool===false? ' · 未收录' : (it.episode_count? ' · '+esc(it.episode_count)+' 集有源':''))
     +(it.rating? ' · ★'+esc(it.rating):'')+'</div></div>'
   ).join('') || '<div class=mut>暂无内容</div>';
   $('poolmore').style.display = poolHasMore? '' : 'none';
@@ -2967,16 +2980,26 @@ async function poolSearch(){
   $('poolmsg').innerHTML='<span class=mut>搜索「'+esc(q)+'」共 '+poolItems.length+' 条结果</span>';
   renderPoolGrid();
 }
-async function poolOpenDetail(i){
+let poolDetailIdx=-1;
+async function poolOpenDetail(i, season){
   const it=poolItems[i]; if(!it) return;
+  poolDetailIdx=i;
+  if(it.in_pool===false){ alert('该条目尚未收录到共享池,暂无可取用的源'); return; }
   $('pooldetail').innerHTML='<div class=mut>加载详情中…</div>';
   const d=await api('/api/pool/series?tmdb_id='+encodeURIComponent(it.tmdb_id)
-    +'&media_type='+encodeURIComponent(it.media_type||''));
+    +'&media_type='+encodeURIComponent(it.media_type||'')
+    +(season!=null? '&season='+encodeURIComponent(season) : ''));
   if(!d.ok){ $('pooldetail').innerHTML='<span class=err>'+esc(d.msg)+'</span>'; return; }
   poolEntries=d.data.entries||[];
   const meta=d.data.meta||it;
   let html='<div class="card" style="margin-top:10px"><h2>'+esc(meta.title||it.title)+'</h2>';
   if(meta.overview) html+='<div class=mut>'+esc(meta.overview)+'</div>';
+  const seasons=d.data.seasons||[];
+  if(seasons.length>1){
+    html+='<div class="row">'+seasons.map(s=>
+      '<button class="small '+(s===d.data.season? 'green':'grey')+'" onclick="poolOpenDetail('+i+','+s+')">第 '+s+' 季</button>'
+    ).join('')+'</div>';
+  }
   if(!poolEntries.length){
     html+='<div class=mut>该条目暂无可取用的源</div>';
   } else {
