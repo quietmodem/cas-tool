@@ -39,7 +39,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.27.0"
+VERSION = "2.27.1"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1179,6 +1179,15 @@ def _pool_err_text(status, raw):
             v = d.get(k)
             if isinstance(v, str) and v.strip():
                 return v.strip()
+            if isinstance(v, list) and v:
+                parts = []
+                for it in v[:3]:
+                    if isinstance(it, dict):
+                        loc = ".".join(str(x) for x in (it.get("loc") or []))
+                        parts.append((loc + ": " if loc else "")
+                                     + str(it.get("msg") or it.get("type") or ""))
+                if parts:
+                    return "共享池接口错误(HTTP %s): %s" % (status, "; ".join(parts))
     return "共享池接口错误(HTTP %s)" % status
 
 
@@ -1193,6 +1202,8 @@ def _pool_json(method, url, headers=None, body=None, diag_key=None):
         data = None
     if diag_key and data is not None:
         _POOL_DIAG[diag_key] = _pool_shape(data)
+        if status >= 400:
+            _POOL_DIAG[diag_key + "_error"] = raw.decode("utf-8", "replace")[:600]
     return status, data, raw
 
 
@@ -1400,11 +1411,17 @@ def pool_search(q):
     base, _cid = _pool_cfg()
     data = None
     last_err = None
-    for key in ("query", "keyword", "q", "name"):
+    attempts = [("GET", {key: q}) for key in ("query", "keyword", "q", "name", "kw", "title")]
+    attempts += [("GET", {"query": q, "limit": 50}),
+                 ("POST", {"query": q}), ("POST", {"keyword": q})]
+    for method, params in attempts:
         try:
-            data = pool_request("GET", "/api/v1/search",
-                                query={key: q, "limit": 60, "page_size": 60},
-                                diag_key="search")
+            if method == "GET":
+                data = pool_request("GET", "/api/v1/search", query=params,
+                                    diag_key="search")
+            else:
+                data = pool_request("POST", "/api/v1/search", json_body=params,
+                                    diag_key="search")
             break
         except ValueError as e:
             last_err = e
