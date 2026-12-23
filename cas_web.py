@@ -39,7 +39,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.27.2"
+VERSION = "2.27.3"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -835,6 +835,7 @@ SETTINGS_KEYS = ("tianyi_home", "mobile_home", "openlist_url", "openlist_token",
                  "tianyi_enabled", "mobile_enabled",
                  "pool_base_url", "pool_client_id", "pool_access_token",
                  "pool_refresh_token", "pool_access_exp", "pool_device_id",
+                 "pool_device_name",
                  "pool_account")
 PATH_KEYS = ("tianyi_paths", "mobile_paths")
 
@@ -960,6 +961,8 @@ def update_settings(body):
         if v != cur.get("pool_base_url", ""):
             cur["pool_base_url"] = v
             pool_changed = True
+    if "pool_device_name" in body:
+        cur["pool_device_name"] = str(body.get("pool_device_name") or "").strip()
     if "pool_client_id" in body:
         v = str(body.get("pool_client_id") or "").strip()
         if v != cur.get("pool_client_id", ""):
@@ -1088,6 +1091,7 @@ def public_settings(s=None):
             "pool_base_url": s.get("pool_base_url") or "",
             "pool_client_id": s.get("pool_client_id") or "",
             "pool_authorized": bool(s.get("pool_refresh_token")),
+            "pool_device_name": s.get("pool_device_name") or "",
             "pool_account": s.get("pool_account") or "",
             "tianyi_session_key_set": bool(s["tianyi_session_key"])}
 
@@ -1211,7 +1215,8 @@ def pool_start_device():
     base, cid = _pool_cfg()
     s = load_settings()
     payload = {"client_id": cid, "scope": POOL_SCOPE,
-               "device_id": _pool_device_id(s), "device_name": "cas-tool"}
+               "device_id": _pool_device_id(s),
+               "device_name": (s.get("pool_device_name") or "").strip() or "NAS"}
     status, data, raw = _pool_json(
         "POST", base + "/api/v1/auth/app/device",
         {"Content-Type": "application/json"},
@@ -2476,6 +2481,8 @@ button:disabled{opacity:.35}
 <input id="cfgpoolurl" placeholder="如 https://example.com">
 <label class="mut">客户端 ID</label>
 <input id="cfgpoolcid" placeholder="应用登记后获得的 client_id">
+<label class="mut">设备名称(授权列表中显示)</label>
+<input id="cfgpooldev" placeholder="如 NAS(留空默认 NAS)">
 <div class="row"><button class="small green" onclick="poolConnect()">连接共享池</button>
 <button class="small grey" id="pooldiscbtn" onclick="poolDisconnect()" style="display:none">断开连接</button>
 <span id="poolstate" class="mut"></span></div>
@@ -2912,7 +2919,8 @@ function poolFmtSize(n){
 async function poolConnect(){
   $('pooldev').innerHTML='<span class=mut>正在发起授权…</span>';
   const sd = await api('/api/settings', {pool_base_url:$('cfgpoolurl').value.trim(),
-    pool_client_id:$('cfgpoolcid').value.trim()});
+    pool_client_id:$('cfgpoolcid').value.trim(),
+    pool_device_name:$('cfgpooldev').value.trim()});
   if(!sd.ok){ $('pooldev').innerHTML='<span class=err>'+esc(sd.msg)+'</span>'; return; }
   const d = await api('/api/pool/device', {});
   if(!d.ok){ $('pooldev').innerHTML='<span class=err>'+esc(d.msg)+'</span>'; return; }
@@ -3217,6 +3225,7 @@ async function loadSettings(){
   $('cfgen139').checked = SETTINGS.mobile_enabled!==false;
   $('cfgpoolurl').value=SETTINGS.pool_base_url||'';
   $('cfgpoolcid').value=SETTINGS.pool_client_id||'';
+  $('cfgpooldev').value=SETTINGS.pool_device_name||'';
   $('tabbtn-pool').style.display = SETTINGS.pool_authorized? '' : 'none';
   $('pooldiscbtn').style.display = SETTINGS.pool_authorized? '' : 'none';
   $('poolstate').textContent = SETTINGS.pool_authorized?
@@ -3243,6 +3252,7 @@ async function saveSettings(){
     tg_allow_id:$('cfgtgid').value.trim(),
     tianyi_enabled:$('cfgen189').checked, mobile_enabled:$('cfgen139').checked,
     pool_base_url:$('cfgpoolurl').value.trim(), pool_client_id:$('cfgpoolcid').value.trim(),
+    pool_device_name:$('cfgpooldev').value.trim(),
     clear_cas139_pass:$('cfgpassclear').checked, clear_cas139_mail_cookies:$('cfgcookclear').checked};
   const d = await api('/api/settings', body);
   $('setmsg').innerHTML = d.ok? '<span class=good>已保存</span>' : '<span class=err>'+esc(d.msg)+'</span>';

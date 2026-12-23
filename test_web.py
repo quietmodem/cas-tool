@@ -1455,7 +1455,8 @@ def main():
     check("共享池设备码发起", d["ok"] and d["data"]["user_code"] == "ABCD1234"
           and POOL_STATE["device_body"]["client_id"] == "csc_test"
           and POOL_STATE["device_body"]["scope"] == "catalog:read issues:write quota:read"
-          and bool(POOL_STATE["device_body"].get("device_id")), d)
+          and bool(POOL_STATE["device_body"].get("device_id"))
+          and POOL_STATE["device_body"].get("device_name") == "NAS", d)
     dev_code = d["data"]["device_code"]
     st, d, _ = req("POST", base + "/api/pool/token", {"device_code": dev_code})
     check("共享池授权等待中", d["ok"] and d["data"].get("pending") is True, d)
