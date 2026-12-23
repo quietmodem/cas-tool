@@ -39,7 +39,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.27.4"
+VERSION = "2.27.5"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1591,7 +1591,7 @@ def _pool_extract_cas(resp, want_ids):
     return items, failures
 
 
-def pool_issue(entry_ids):
+def pool_issue(entry_ids, names=None):
     ids = [x for x in (entry_ids or []) if x not in (None, "")]
     if not ids:
         raise ValueError("未选择要取用的条目")
@@ -1602,6 +1602,20 @@ def pool_issue(entry_ids):
         resp = pool_request("POST", "/api/v1/issues/batch",
                             json_body={"entry_ids": ids}, diag_key="issue_batch")
     items, failures = _pool_extract_cas(resp, ids)
+    # 共享源 CAS 的 name 可能是匿名 ID,按前端给的剧名+集号改名(秒传只认哈希,不受影响)
+    names = names or {}
+    for it in items:
+        want = str(names.get(str(it.get("entry_id"))) or names.get(it.get("entry_id")) or "").strip()
+        if not want:
+            continue
+        ext = os.path.splitext(it["info"].get("name") or "")[1] or ".mkv"
+        if not want.lower().endswith(ext.lower()):
+            want += ext
+        raw = base64.b64decode(it["b64"])
+        renamed = ct.rename_cas_bytes(raw, want)
+        it["b64"] = base64.b64encode(renamed).decode("ascii")
+        it["name"] = want
+        it["info"] = cas_summary(renamed)
     return {"items": items, "failures": failures}
 
 
@@ -1836,7 +1850,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/pool/token":
                 return self.ok(pool_poll_token(body.get("device_code")))
             if path == "/api/pool/issue":
-                return self.ok(pool_issue(body.get("entry_ids") or []))
+                return self.ok(pool_issue(body.get("entry_ids") or [],
+                                          body.get("names") or {}))
             if path == "/api/pool/disconnect":
                 return self.ok(pool_disconnect())
             if path == "/api/inbox/save":
@@ -2990,7 +3005,7 @@ async function poolSearch(){
   $('poolmsg').innerHTML='<span class=mut>搜索「'+esc(q)+'」共 '+poolItems.length+' 条结果</span>';
   renderPoolGrid();
 }
-let poolDetailIdx=-1;
+let poolDetailIdx=-1, poolDetailTitle='';
 async function poolOpenDetail(i, season){
   const it=poolItems[i]; if(!it) return;
   poolDetailIdx=i;
@@ -3002,6 +3017,7 @@ async function poolOpenDetail(i, season){
   if(!d.ok){ $('pooldetail').innerHTML='<span class=err>'+esc(d.msg)+'</span>'; return; }
   poolEntries=d.data.entries||[];
   const meta=d.data.meta||it;
+  poolDetailTitle=meta.title||it.title||'';
   let html='<div class="card" style="margin-top:10px"><h2>'+esc(meta.title||it.title)+'</h2>';
   if(meta.overview) html+='<div class=mut>'+esc(meta.overview)+'</div>';
   const seasons=d.data.seasons||[];
@@ -3041,13 +3057,18 @@ function poolCheckAll(v){
   });
 }
 async function poolIssueSelected(){
-  const ids=[];
+  const ids=[], names={};
   document.querySelectorAll('.poolchk').forEach(c=>{
-    if(c.checked) ids.push(poolEntries[Number(c.dataset.i)].entry_id);
+    if(!c.checked) return;
+    const e=poolEntries[Number(c.dataset.i)];
+    ids.push(e.entry_id);
+    const label=(e.season!=null&&e.episode!=null)?
+      'S'+String(e.season).padStart(2,'0')+'E'+String(e.episode).padStart(2,'0') : '';
+    names[e.entry_id]=[poolDetailTitle, label, e.quality||''].filter(Boolean).join('.');
   });
   if(!ids.length){ alert('请先勾选要取用的源'); return; }
   $('poolissuemsg').innerHTML='<span class=mut>取用中…</span>';
-  const d=await api('/api/pool/issue', {entry_ids:ids});
+  const d=await api('/api/pool/issue', {entry_ids:ids, names:names});
   if(!d.ok){ $('poolissuemsg').innerHTML='<span class=err>'+esc(d.msg)+'</span>'; return; }
   let added=0;
   for(const it of (d.data.items||[])){

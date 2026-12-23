@@ -1489,6 +1489,10 @@ def main():
     st, d, _ = req("POST", base + "/api/pool/issue", {"entry_ids": [9001, 9002]})
     check("共享池批量取 CAS(地址+内嵌)", d["ok"] and len(d["data"]["items"]) == 2
           and d["data"]["items"][1]["info"]["name"] == "测试剧.S01E02.mkv", d)
+    st, d, _ = req("POST", base + "/api/pool/issue",
+                   {"entry_ids": [9001], "names": {"9001": "测试剧.S01E01.4K"}})
+    check("共享池取用按剧名集号改名", d["ok"]
+          and d["data"]["items"][0]["info"]["name"] == "测试剧.S01E01.4K.mkv", d)
     st, d, _ = req("GET", base + "/api/pool/diag")
     check("共享池诊断仅结构无令牌", d["ok"] and "catalog" in d["data"]
           and "at1" not in json.dumps(d["data"]), d)
