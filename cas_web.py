@@ -39,7 +39,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.26.0"
+VERSION = "2.27.0"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -832,7 +832,10 @@ SETTINGS_KEYS = ("tianyi_home", "mobile_home", "openlist_url", "openlist_token",
                  "tianyi_session_key",
                  "last_target189", "last_parent139", "last_parent139_name",
                  "last_cloud", "tg_bot_token", "tg_allow_id", "tg_offset",
-                 "tianyi_enabled", "mobile_enabled")
+                 "tianyi_enabled", "mobile_enabled",
+                 "pool_base_url", "pool_client_id", "pool_access_token",
+                 "pool_refresh_token", "pool_access_exp", "pool_device_id",
+                 "pool_account")
 PATH_KEYS = ("tianyi_paths", "mobile_paths")
 
 
@@ -951,6 +954,23 @@ def update_settings(body):
         cur["tg_bot_token"] = ""
     if "tg_allow_id" in body:
         cur["tg_allow_id"] = str(body.get("tg_allow_id") or "").strip()
+    pool_changed = False
+    if "pool_base_url" in body:
+        v = str(body.get("pool_base_url") or "").strip().rstrip("/")
+        if v != cur.get("pool_base_url", ""):
+            cur["pool_base_url"] = v
+            pool_changed = True
+    if "pool_client_id" in body:
+        v = str(body.get("pool_client_id") or "").strip()
+        if v != cur.get("pool_client_id", ""):
+            cur["pool_client_id"] = v
+            pool_changed = True
+    if pool_changed:
+        # 地址或客户端变更后旧令牌不再适用,清掉以免误用
+        cur["pool_access_token"] = ""
+        cur["pool_refresh_token"] = ""
+        cur["pool_access_exp"] = ""
+        cur["pool_account"] = ""
     if "tianyi_enabled" in body:
         cur["tianyi_enabled"] = "1" if body.get("tianyi_enabled") else "0"
     if "mobile_enabled" in body:
@@ -1065,6 +1085,10 @@ def public_settings(s=None):
             "tg_allow_id": s.get("tg_allow_id") or "",
             "tianyi_enabled": s.get("tianyi_enabled") != "0",
             "mobile_enabled": s.get("mobile_enabled") != "0",
+            "pool_base_url": s.get("pool_base_url") or "",
+            "pool_client_id": s.get("pool_client_id") or "",
+            "pool_authorized": bool(s.get("pool_refresh_token")),
+            "pool_account": s.get("pool_account") or "",
             "tianyi_session_key_set": bool(s["tianyi_session_key"])}
 
 
@@ -1080,6 +1104,496 @@ def m139_creds():
     if s["cas139_phone"] and s["cas139_auth"]:
         return s["cas139_phone"], s["cas139_auth"]
     return ct.get_139_credentials()
+
+
+# ---------------------------------------------------------------------------
+# 共享池(可选功能,默认关闭):第三方 CAS 共享源的 OAuth2 设备码接入。
+# 地址与客户端 ID 均由用户在设置页自行填写,代码内不预置任何站点信息;
+# 未配置/未授权时前端不显示相关入口。接口字段按多候选名防御式解析。
+# ---------------------------------------------------------------------------
+
+POOL_SCOPE = "catalog:read issues:write quota:read"
+_POOL_DIAG = {}
+
+
+def _pool_shape(obj, depth=0):
+    """只保留结构(键名与类型),不含任何值,供诊断时贴回对齐字段。"""
+    if depth > 4:
+        return "..."
+    if isinstance(obj, dict):
+        return {str(k): _pool_shape(v, depth + 1)
+                for k, v in list(obj.items())[:40]}
+    if isinstance(obj, list):
+        return {"__list_len__": len(obj),
+                "__item__": _pool_shape(obj[0], depth + 1) if obj else None}
+    if isinstance(obj, bool):
+        return "bool"
+    if isinstance(obj, (int, float)):
+        return "number"
+    if isinstance(obj, str):
+        return "string"
+    return "null"
+
+
+def _pool_http(method, url, headers=None, body=None):
+    req = urllib.request.Request(url, data=body, method=method)
+    req.add_header("User-Agent", "cas-tool/" + VERSION)
+    for k, v in (headers or {}).items():
+        req.add_header(k, v)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.status, {k.lower(): v for k, v in r.headers.items()}, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, {k.lower(): v for k, v in (e.headers or {}).items()}, e.read()
+    except Exception as e:  # noqa: BLE001
+        raise ValueError("连接共享池失败: %s" % e)
+
+
+def _pool_cfg():
+    s = load_settings()
+    base = (s.get("pool_base_url") or "").strip().rstrip("/")
+    cid = (s.get("pool_client_id") or "").strip()
+    if base and "://" not in base:
+        base = "https://" + base
+    if not base or not cid:
+        raise ValueError("尚未配置共享池地址与客户端 ID,请先在设置页填写")
+    return base, cid
+
+
+def _pool_device_id(s):
+    did = (s.get("pool_device_id") or "").strip()
+    if not did:
+        did = uuid.uuid4().hex
+        s["pool_device_id"] = did
+        store_settings(s)
+    return did
+
+
+def _pool_err_text(status, raw):
+    try:
+        d = json.loads(raw.decode("utf-8", "replace"))
+    except Exception:  # noqa: BLE001
+        d = {}
+    if isinstance(d, dict):
+        for k in ("error_description", "message", "msg", "detail", "error"):
+            v = d.get(k)
+            if isinstance(v, str) and v.strip():
+                return v.strip()
+    return "共享池接口错误(HTTP %s)" % status
+
+
+def _pool_json(method, url, headers=None, body=None, diag_key=None):
+    status, hdrs, raw = _pool_http(method, url, headers, body)
+    if status == 429:
+        wait = hdrs.get("retry-after") or ""
+        raise ValueError("请求过于频繁,请稍后再试" + ("(约 %s 秒)" % wait if wait else ""))
+    try:
+        data = json.loads(raw.decode("utf-8", "replace"))
+    except Exception:  # noqa: BLE001
+        data = None
+    if diag_key and data is not None:
+        _POOL_DIAG[diag_key] = _pool_shape(data)
+    return status, data, raw
+
+
+def pool_start_device():
+    base, cid = _pool_cfg()
+    s = load_settings()
+    payload = {"client_id": cid, "scope": POOL_SCOPE,
+               "device_id": _pool_device_id(s), "device_name": "cas-tool"}
+    status, data, raw = _pool_json(
+        "POST", base + "/api/v1/auth/app/device",
+        {"Content-Type": "application/json"},
+        json.dumps(payload).encode("utf-8"), diag_key="device")
+    if status >= 400 or not isinstance(data, dict) or not data.get("device_code"):
+        raise ValueError(_pool_err_text(status, raw))
+    return {"device_code": data.get("device_code"),
+            "user_code": data.get("user_code") or "",
+            "verification_uri": data.get("verification_uri") or "",
+            "verification_uri_complete": data.get("verification_uri_complete") or "",
+            "interval": int(data.get("interval") or 5),
+            "expires_in": int(data.get("expires_in") or 600)}
+
+
+def _pool_store_tokens(data):
+    s = load_settings()
+    if data.get("access_token"):
+        s["pool_access_token"] = str(data["access_token"])
+    if data.get("refresh_token"):
+        s["pool_refresh_token"] = str(data["refresh_token"])
+    exp_in = data.get("expires_in")
+    s["pool_access_exp"] = str(int(time.time()) + int(exp_in)) if exp_in else ""
+    store_settings(s)
+    return s
+
+
+def _pool_token_request(form):
+    base, cid = _pool_cfg()
+    form = dict(form, client_id=cid)
+    return _pool_json(
+        "POST", base + "/api/v1/auth/app/token",
+        {"Content-Type": "application/x-www-form-urlencoded"},
+        urllib.parse.urlencode(form).encode("utf-8"), diag_key="token")
+
+
+def pool_poll_token(device_code):
+    status, data, raw = _pool_token_request(
+        {"grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+         "device_code": str(device_code or "")})
+    if isinstance(data, dict) and data.get("access_token"):
+        _pool_store_tokens(data)
+        account = pool_account_name()
+        return {"authorized": True, "account": account}
+    err = ""
+    if isinstance(data, dict):
+        err = str(data.get("error") or "")
+    if err == "authorization_pending" or status == 400 and "pending" in _pool_err_text(status, raw):
+        return {"authorized": False, "pending": True}
+    if err == "slow_down":
+        return {"authorized": False, "pending": True, "slow_down": True}
+    raise ValueError(_pool_err_text(status, raw))
+
+
+def pool_access_token(force_refresh=False):
+    s = load_settings()
+    tok = (s.get("pool_access_token") or "").strip()
+    exp = s.get("pool_access_exp") or ""
+    fresh = tok and (not exp or int(exp) > int(time.time()) + 60)
+    if fresh and not force_refresh:
+        return tok
+    refresh = (s.get("pool_refresh_token") or "").strip()
+    if not refresh:
+        raise ValueError("共享池尚未授权,请先在设置页连接")
+    status, data, raw = _pool_token_request(
+        {"grant_type": "refresh_token", "refresh_token": refresh,
+         "device_id": _pool_device_id(s)})
+    if isinstance(data, dict) and data.get("access_token"):
+        _pool_store_tokens(data)
+        return str(data["access_token"])
+    raise ValueError("共享池授权已失效,请重新连接(%s)" % _pool_err_text(status, raw))
+
+
+def pool_request(method, path, query=None, json_body=None, diag_key=None):
+    base, _cid = _pool_cfg()
+    url = base + path
+    if query:
+        url += "?" + urllib.parse.urlencode(
+            {k: v for k, v in query.items() if v not in (None, "")})
+    body = None
+    headers = {"Accept": "application/json"}
+    if json_body is not None:
+        body = json.dumps(json_body).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    for attempt in (0, 1):
+        headers["Authorization"] = "Bearer " + pool_access_token(force_refresh=bool(attempt))
+        status, data, raw = _pool_json(method, url, headers, body, diag_key=diag_key)
+        if status == 401 and attempt == 0:
+            continue
+        if status >= 400:
+            raise ValueError(_pool_err_text(status, raw))
+        return data
+    raise ValueError("共享池授权已失效,请重新连接")
+
+
+def _pool_pick(d, keys, default=None):
+    if isinstance(d, dict):
+        for k in keys:
+            v = d.get(k)
+            if v not in (None, ""):
+                return v
+    return default
+
+
+def _pool_unwrap(data):
+    """剥掉常见外层包装(data/result),返回内层。"""
+    seen = 0
+    while isinstance(data, dict) and seen < 3:
+        inner = None
+        for k in ("data", "result", "payload"):
+            if isinstance(data.get(k), (dict, list)):
+                inner = data[k]
+                break
+        if inner is None:
+            break
+        data = inner
+        seen += 1
+    return data
+
+
+def _pool_list_and_total(data):
+    data = _pool_unwrap(data)
+    total = None
+    has_more = None
+    if isinstance(data, dict):
+        total = _pool_pick(data, ("total", "total_count", "count"))
+        has_more = _pool_pick(data, ("has_more", "hasMore", "has_next"))
+        for k in ("items", "results", "list", "series", "catalog", "entries", "records"):
+            if isinstance(data.get(k), list):
+                return data[k], total, has_more
+        # 兜底:取第一个 dict 列表值
+        for v in data.values():
+            if isinstance(v, list) and v and isinstance(v[0], dict):
+                return v, total, has_more
+        return [], total, has_more
+    if isinstance(data, list):
+        return data, len(data), False
+    return [], total, has_more
+
+
+def _pool_poster(base, x):
+    p = _pool_pick(x, ("poster_url", "poster", "poster_path", "cover_url",
+                       "cover", "image_url", "backdrop_url", "backdrop"))
+    if not p or not isinstance(p, str):
+        return ""
+    if p.startswith("http://") or p.startswith("https://"):
+        return p
+    if p.startswith("/"):
+        # TMDB 相对路径与站内相对路径无法区分:站内路径通常带目录段,
+        # TMDB 路径形如 /abc123.jpg;前者拼域名,后者拼 TMDB 图床。
+        if p.count("/") >= 2:
+            return base + p
+        return "https://image.tmdb.org/t/p/w342" + p
+    return base + "/" + p
+
+
+def _pool_norm_item(base, x):
+    if not isinstance(x, dict):
+        return None
+    title = _pool_pick(x, ("title", "name", "series_title", "original_title",
+                           "original_name"))
+    tmdb = _pool_pick(x, ("tmdb_id", "tmdbId", "tmdb", "id"))
+    if title is None and tmdb is None:
+        return None
+    media = str(_pool_pick(x, ("media_type", "kind", "type"), "") or "").lower()
+    if media not in ("movie", "tv"):
+        media = "tv" if _pool_pick(x, ("episode_count", "total_episodes",
+                                       "season_count", "first_air_date")) else "movie"
+    year = _pool_pick(x, ("year",))
+    if not year:
+        date = str(_pool_pick(x, ("release_date", "first_air_date", "air_date"), "") or "")
+        year = date[:4] if len(date) >= 4 and date[:4].isdigit() else ""
+    return {"title": str(title or ""), "tmdb_id": tmdb, "media_type": media,
+            "poster": _pool_poster(base, x), "year": str(year or ""),
+            "rating": _pool_pick(x, ("rating", "vote_average", "score")),
+            "overview": str(_pool_pick(x, ("overview", "description",
+                                           "intro", "summary"), "") or ""),
+            "episode_count": _pool_pick(x, ("episode_count", "total_episodes",
+                                            "episodes_with_source",
+                                            "episodesWithSource"))}
+
+
+def pool_catalog(page=1, limit=60):
+    base, _cid = _pool_cfg()
+    data = pool_request("GET", "/api/v1/catalog",
+                        query={"page": page, "page_num": page,
+                               "offset": (page - 1) * limit,
+                               "page_size": limit, "limit": limit},
+                        diag_key="catalog")
+    items, total, has_more = _pool_list_and_total(data)
+    out = [y for y in (_pool_norm_item(base, x) for x in items) if y]
+    if has_more is None:
+        has_more = bool(total and page * limit < int(total)) or len(items) >= limit
+    return {"items": out, "page": page, "total": total, "has_more": bool(has_more)}
+
+
+def pool_search(q):
+    base, _cid = _pool_cfg()
+    data = None
+    last_err = None
+    for key in ("query", "keyword", "q", "name"):
+        try:
+            data = pool_request("GET", "/api/v1/search",
+                                query={key: q, "limit": 60, "page_size": 60},
+                                diag_key="search")
+            break
+        except ValueError as e:
+            last_err = e
+            if "频繁" in str(e) or "授权" in str(e):
+                raise
+    if data is None:
+        raise last_err or ValueError("搜索失败")
+    items, total, _hm = _pool_list_and_total(data)
+    out = [y for y in (_pool_norm_item(base, x) for x in items) if y]
+    return {"items": out, "total": total}
+
+
+def _pool_collect_entries(node, out, season_hint=None, episode_hint=None, depth=0):
+    """递归收集可取用条目:含 entry_id 且带文件名/大小的 dict。"""
+    if depth > 6:
+        return
+    if isinstance(node, dict):
+        season = _pool_pick(node, ("season", "season_number", "seasonNumber"),
+                            season_hint)
+        episode = _pool_pick(node, ("episode", "episode_number", "episodeNumber"),
+                             episode_hint)
+        entry_id = _pool_pick(node, ("entry_id", "entryId"))
+        fname = _pool_pick(node, ("file_name", "filename", "fileName", "name", "title"))
+        if entry_id is not None and fname:
+            out.append({
+                "entry_id": entry_id,
+                "name": str(fname),
+                "size": _pool_pick(node, ("size", "file_size", "fileSize")),
+                "quality": str(_pool_pick(node, ("quality", "quality_label",
+                                                 "qualityLabel", "label",
+                                                 "resolution"), "") or ""),
+                "season": season,
+                "episode": episode,
+            })
+            return
+        for v in node.values():
+            _pool_collect_entries(v, out, season, episode, depth + 1)
+    elif isinstance(node, list):
+        for v in node:
+            _pool_collect_entries(v, out, season_hint, episode_hint, depth + 1)
+
+
+def pool_series(tmdb_id, media_type):
+    base, _cid = _pool_cfg()
+    path = "/api/v1/series/" + urllib.parse.quote(str(tmdb_id), safe="")
+    data = pool_request("GET", path,
+                        query={"media_type": media_type or ""},
+                        diag_key="series")
+    inner = _pool_unwrap(data)
+    meta = _pool_norm_item(base, inner) if isinstance(inner, dict) else None
+    entries = []
+    _pool_collect_entries(inner, entries)
+    # 去重(同一 entry_id 只留一份)
+    seen = set()
+    uniq = []
+    for e in entries:
+        if e["entry_id"] in seen:
+            continue
+        seen.add(e["entry_id"])
+        uniq.append(e)
+    uniq.sort(key=lambda e: (e["season"] or 0, e["episode"] or 0, e["name"]))
+    return {"meta": meta, "entries": uniq}
+
+
+def _pool_cas_item(raw, fallback_name=""):
+    obj = ct.decode_cas_bytes(raw)
+    text = raw.decode("utf-8", "replace").strip()
+    file_bytes = text.encode("utf-8") if not text.startswith("{") else ct.encode_cas(obj)
+    return {"name": str(obj.get("name") or fallback_name or "未命名"),
+            "b64": base64.b64encode(file_bytes).decode("ascii"),
+            "info": cas_summary(file_bytes)}
+
+
+def _pool_download_cas(url, token_hint=""):
+    base, _cid = _pool_cfg()
+    if url.startswith("/"):
+        url = base + url
+    attempts = [{"Authorization": "Bearer " + pool_access_token()}]
+    if token_hint:
+        sep = "&" if "?" in url else "?"
+        attempts.append({})
+        url_tok = url + sep + "token=" + urllib.parse.quote(str(token_hint))
+    else:
+        url_tok = None
+    last = None
+    for i, headers in enumerate(attempts):
+        u = url if i == 0 else url_tok
+        status, _h, raw = _pool_http("GET", u, headers)
+        if status < 400:
+            return raw
+        last = _pool_err_text(status, raw)
+    raise ValueError("下载 CAS 失败: %s" % (last or "未知错误"))
+
+
+def _pool_extract_cas(resp, want_ids):
+    """从取用响应里提取 CAS:优先内嵌内容,其次下载地址。
+
+    返回 (items, failures):items 为 [{entry_id, name, b64, info}],
+    failures 为 [{entry_id, msg}]。
+    """
+    import re as _re
+    inner = _pool_unwrap(resp)
+    nodes = []
+    if isinstance(inner, list):
+        nodes = [x for x in inner if isinstance(x, dict)]
+    elif isinstance(inner, dict):
+        lst, _t, _h = _pool_list_and_total(inner)
+        nodes = [x for x in lst if isinstance(x, dict)] or [inner]
+    by_id = {}
+    loose = []
+    for n in nodes:
+        eid = _pool_pick(n, ("entry_id", "entryId", "id"))
+        if eid is not None:
+            by_id[eid] = n
+        else:
+            loose.append(n)
+    items, failures = [], []
+    for eid in want_ids:
+        node = by_id.get(eid)
+        if node is None and len(want_ids) == 1 and loose:
+            node = loose[0]
+        if node is None and len(want_ids) == 1 and isinstance(inner, dict):
+            node = inner
+        try:
+            if node is None:
+                raise ValueError("响应中未找到该条目的取用结果")
+            err = _pool_pick(node, ("error", "error_message", "message"))
+            content = _pool_pick(node, ("cas_content", "content", "cas"))
+            url = _pool_pick(node, ("cas_url", "download_url", "file_url", "url"))
+            token_hint = _pool_pick(node, ("token", "issue_token", "download_token"), "")
+            if content and isinstance(content, str):
+                item = _pool_cas_item(content.encode("utf-8"))
+            elif url and isinstance(url, str):
+                item = _pool_cas_item(_pool_download_cas(url, token_hint))
+            else:
+                m = _re.search(r"/api/v1/issues/[A-Za-z0-9_\-\.]+\.cas",
+                               json.dumps(node, ensure_ascii=False))
+                if m:
+                    item = _pool_cas_item(_pool_download_cas(m.group(0), token_hint))
+                elif err:
+                    raise ValueError(str(err))
+                else:
+                    raise ValueError("取用响应中没有 CAS 内容或下载地址")
+            item["entry_id"] = eid
+            items.append(item)
+        except Exception as e:  # noqa: BLE001
+            failures.append({"entry_id": eid, "msg": str(e)})
+    return items, failures
+
+
+def pool_issue(entry_ids):
+    ids = [x for x in (entry_ids or []) if x not in (None, "")]
+    if not ids:
+        raise ValueError("未选择要取用的条目")
+    if len(ids) == 1:
+        resp = pool_request("POST", "/api/v1/issues",
+                            json_body={"entry_id": ids[0]}, diag_key="issue")
+    else:
+        resp = pool_request("POST", "/api/v1/issues/batch",
+                            json_body={"entry_ids": ids}, diag_key="issue_batch")
+    items, failures = _pool_extract_cas(resp, ids)
+    return {"items": items, "failures": failures}
+
+
+def pool_account_name():
+    try:
+        data = pool_request("GET", "/api/v1/auth/me", diag_key="me")
+    except Exception:  # noqa: BLE001
+        return ""
+    inner = _pool_unwrap(data)
+    name = ""
+    if isinstance(inner, dict):
+        name = str(_pool_pick(inner, ("username", "display_name", "nickname",
+                                      "name", "email", "account"), "") or "")
+    if name:
+        s = load_settings()
+        s["pool_account"] = name
+        store_settings(s)
+    return name
+
+
+def pool_disconnect():
+    s = load_settings()
+    s["pool_access_token"] = ""
+    s["pool_refresh_token"] = ""
+    s["pool_access_exp"] = ""
+    s["pool_account"] = ""
+    store_settings(s)
+    return {"authorized": False}
 
 
 def cas_summary(cas_bytes):
@@ -1201,6 +1715,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self.ok(public_settings())
             if path == "/api/inbox":
                 return self.ok(load_inbox())
+            if path == "/api/pool/catalog":
+                page = int((qs.get("page") or ["1"])[0] or 1)
+                return self.ok(pool_catalog(page=page))
+            if path == "/api/pool/search":
+                return self.ok(pool_search((qs.get("q") or [""])[0]))
+            if path == "/api/pool/series":
+                return self.ok(pool_series((qs.get("tmdb_id") or [""])[0],
+                                           (qs.get("media_type") or [""])[0]))
+            if path == "/api/pool/diag":
+                return self.ok(_POOL_DIAG)
             if path == "/api/list":
                 return self.api_list(qs)
             if path == "/api/jobs":
@@ -1270,6 +1794,14 @@ class Handler(BaseHTTPRequestHandler):
                                 "last_cloud": cur["last_cloud"]})
             if path == "/api/inbox/delete":
                 return self.ok({"deleted": inbox_delete(body.get("ids") or [])})
+            if path == "/api/pool/device":
+                return self.ok(pool_start_device())
+            if path == "/api/pool/token":
+                return self.ok(pool_poll_token(body.get("device_code")))
+            if path == "/api/pool/issue":
+                return self.ok(pool_issue(body.get("entry_ids") or []))
+            if path == "/api/pool/disconnect":
+                return self.ok(pool_disconnect())
             if path == "/api/inbox/save":
                 try:
                     return self.api_inbox_save(body)
@@ -1727,6 +2259,7 @@ button:disabled{opacity:.35}
 <button id="tabbtn-gen" class="tabbtn" onclick="switchTab('gen')">CAS 生成</button>
 <button id="tabbtn-scan" class="tabbtn" onclick="switchTab('scan')">CAS 扫描</button>
 <button id="tabbtn-inbox" class="tabbtn" onclick="switchTab('inbox')">收件箱</button>
+<button id="tabbtn-pool" class="tabbtn" onclick="switchTab('pool')" style="display:none">共享池</button>
 <button id="tabbtn-settings" class="tabbtn" onclick="switchTab('settings')">设置</button>
 </div>
 
@@ -1836,6 +2369,18 @@ button:disabled{opacity:.35}
 </div>
 </div></div>
 
+<div id="tab-pool" style="display:none">
+<div class="card"><h2>🗂️ 共享池</h2>
+<div class="mut">浏览共享池资源,取用 CAS 后自动推送到还原区,再选目录还原。</div>
+<div class="row"><input id="poolq" class="grow" placeholder="搜索片名" onkeydown="if(event.key==='Enter')poolSearch()">
+<button class="small green" onclick="poolSearch()">搜索</button>
+<button class="small grey" onclick="poolLoadCatalog(1,false)">浏览全部</button></div>
+<div id="poolmsg" class="msg"></div>
+<div id="poolgrid" style="display:flex;flex-wrap:wrap;gap:10px;margin-top:8px"></div>
+<div class="row" id="poolmore" style="display:none"><button class="grey" onclick="poolLoadMore()">加载更多</button></div>
+<div id="pooldetail"></div>
+</div></div>
+
 <div id="tab-settings" style="display:none">
 <div class="card"><h2>☁️ 天翼云盘</h2>
 <label class="mut"><input type="checkbox" id="cfgen189" style="width:auto" checked> <b>启用天翼云盘</b>(停用后,各页面隐藏天翼相关选项,顶部状态显示未启用)</label>
@@ -1894,6 +2439,21 @@ button:disabled{opacity:.35}
 <label class="mut">允许的用户 ID</label>
 <input id="cfgtgid" placeholder="自己的 Telegram 用户 ID(数字)">
 <div class="mut">获取:在 Telegram 里给 @userinfobot 发任意消息,它会回复你的用户 ID。</div>
+</div>
+<div class="card"><h2>🗂️ 共享池</h2>
+<div class="mut">可选功能:接入第三方 CAS 共享源,浏览并取用 CAS。地址与客户端 ID 由使用者自行填写;未配置或未授权时不显示「共享池」选项卡。</div>
+<label class="mut">共享池地址</label>
+<input id="cfgpoolurl" placeholder="如 https://example.com">
+<label class="mut">客户端 ID</label>
+<input id="cfgpoolcid" placeholder="应用登记后获得的 client_id">
+<div class="row"><button class="small green" onclick="poolConnect()">连接共享池</button>
+<button class="small grey" id="pooldiscbtn" onclick="poolDisconnect()" style="display:none">断开连接</button>
+<span id="poolstate" class="mut"></span></div>
+<div id="pooldev" class="msg"></div>
+<details><summary class="mut">诊断信息(接口结构,仅字段名)</summary>
+<div class="mut">连接或浏览后若显示异常,把下面内容复制发给维护者对齐字段;不含令牌与账号信息。</div>
+<textarea id="pooldiag" rows="6" readonly placeholder="暂无"></textarea>
+<div class="row"><button class="small grey" onclick="poolLoadDiag()">刷新诊断信息</button></div></details>
 </div>
 <div class="card"><h2>🔒 页面与安全</h2>
 <label class="mut">页面访问口令 <span id="pwstate" class="kv"></span></label>
@@ -2228,11 +2788,12 @@ dz.addEventListener('drop',e=>{ const fs=e.dataTransfer.files; if(fs && fs.lengt
 ['dragover','drop'].forEach(ev=>window.addEventListener(ev,e=>e.preventDefault()));
 let pickerPath='/', pickerTarget='target189', pickerScope=null;
 function switchTab(name){
-  for(const n of ['restore','gen','scan','inbox','settings']){
+  for(const n of ['restore','gen','scan','inbox','pool','settings']){
     $('tab-'+n).style.display = n===name? 'block':'none';
     $('tabbtn-'+n).classList.toggle('on', n===name);
   }
   if(name==='inbox') loadInbox();
+  if(name==='pool' && !poolLoaded) poolLoadCatalog(1,false);
 }
 let inboxItems=[];
 async function loadInbox(){
@@ -2310,6 +2871,144 @@ function pushInboxToRestore(){
     +(added<picked.length? '(另有 '+(picked.length-added)+' 份已在还原区,跳过)':'');
   switchTab('restore');
   window.scrollTo({top:0, behavior:'smooth'});
+}
+let poolLoaded=false, poolPage=1, poolHasMore=false, poolItems=[], poolEntries=[], poolPollTimer=null;
+function poolFmtSize(n){
+  n=Number(n); if(!n) return '';
+  const u=['B','KB','MB','GB','TB']; let i=0;
+  while(n>=1024 && i<u.length-1){ n/=1024; i++; }
+  return n.toFixed(i? 2:0)+' '+u[i];
+}
+async function poolConnect(){
+  $('pooldev').innerHTML='<span class=mut>正在发起授权…</span>';
+  const sd = await api('/api/settings', {pool_base_url:$('cfgpoolurl').value.trim(),
+    pool_client_id:$('cfgpoolcid').value.trim()});
+  if(!sd.ok){ $('pooldev').innerHTML='<span class=err>'+esc(sd.msg)+'</span>'; return; }
+  const d = await api('/api/pool/device', {});
+  if(!d.ok){ $('pooldev').innerHTML='<span class=err>'+esc(d.msg)+'</span>'; return; }
+  const v=d.data;
+  const link=v.verification_uri_complete||v.verification_uri;
+  $('pooldev').innerHTML='请在共享池网页的「授权应用」页输入设备码 <b style="font-size:1.3em;letter-spacing:2px">'+esc(v.user_code)+'</b> 并同意授权'
+    +(link? '<br><a href="'+esc(link)+'" target="_blank" rel="noopener">打开授权页面</a>' : '')
+    +'<br><span class=mut>等待授权确认中…</span>';
+  const interval=Math.max(3, v.interval||5)*1000;
+  const deadline=Date.now()+(v.expires_in||600)*1000;
+  if(poolPollTimer) clearInterval(poolPollTimer);
+  poolPollTimer=setInterval(async()=>{
+    if(Date.now()>deadline){ clearInterval(poolPollTimer);
+      $('pooldev').innerHTML='<span class=err>设备码已过期,请重新连接</span>'; return; }
+    const t=await api('/api/pool/token', {device_code:v.device_code});
+    if(t.ok && t.data && t.data.authorized){
+      clearInterval(poolPollTimer);
+      $('pooldev').innerHTML='<span class=good>已连接共享池'+(t.data.account? ' · '+esc(t.data.account):'')+',「共享池」选项卡已出现</span>';
+      poolLoaded=false; loadSettings();
+    } else if(!t.ok){
+      clearInterval(poolPollTimer);
+      $('pooldev').innerHTML='<span class=err>'+esc(t.msg)+'</span>';
+    }
+  }, interval);
+}
+async function poolDisconnect(){
+  if(!await askConfirm('断开与共享池的连接?本地保存的令牌将被清除(共享池网页端也可吊销该授权)。')) return;
+  const d=await api('/api/pool/disconnect', {});
+  if(d.ok){ $('pooldev').innerHTML='<span class=good>已断开</span>'; poolLoaded=false; loadSettings(); }
+}
+async function poolLoadDiag(){
+  const d=await api('/api/pool/diag');
+  $('pooldiag').value = d.ok? JSON.stringify(d.data,null,1) : ('读取失败: '+d.msg);
+}
+function renderPoolGrid(){
+  $('poolgrid').innerHTML = poolItems.map((it,i)=>
+    '<div style="width:104px;cursor:pointer" onclick="poolOpenDetail('+i+')">'
+    +(it.poster? '<img src="'+esc(it.poster)+'" referrerpolicy="no-referrer" loading="lazy" style="width:104px;height:156px;object-fit:cover;border-radius:6px;background:#ddd" onerror="this.style.display=\'none\'">' : '<div style="width:104px;height:156px;border-radius:6px;background:#ddd"></div>')
+    +'<div style="font-size:.85em;margin-top:4px">'+esc(it.title)+'</div>'
+    +'<div class=mut style="font-size:.8em">'+esc(it.year||'')+(it.media_type==='tv'?' · 剧集':' · 电影')
+    +(it.episode_count? ' · '+esc(it.episode_count)+' 集':'')
+    +(it.rating? ' · ★'+esc(it.rating):'')+'</div></div>'
+  ).join('') || '<div class=mut>暂无内容</div>';
+  $('poolmore').style.display = poolHasMore? '' : 'none';
+}
+async function poolLoadCatalog(page, append){
+  $('poolmsg').innerHTML='<span class=mut>加载中…</span>';
+  const d=await api('/api/pool/catalog?page='+page);
+  if(!d.ok){ $('poolmsg').innerHTML='<span class=err>'+esc(d.msg)+'</span>'; return; }
+  poolLoaded=true; poolPage=d.data.page; poolHasMore=!!d.data.has_more;
+  poolItems = append? poolItems.concat(d.data.items||[]) : (d.data.items||[]);
+  $('pooldetail').innerHTML='';
+  $('poolmsg').innerHTML='<span class=mut>共 '+(d.data.total??poolItems.length)+' 部,已显示 '+poolItems.length+' 部</span>';
+  renderPoolGrid();
+}
+function poolLoadMore(){ poolLoadCatalog(poolPage+1, true); }
+async function poolSearch(){
+  const q=$('poolq').value.trim();
+  if(!q){ poolLoadCatalog(1,false); return; }
+  $('poolmsg').innerHTML='<span class=mut>搜索中…</span>';
+  const d=await api('/api/pool/search?q='+encodeURIComponent(q));
+  if(!d.ok){ $('poolmsg').innerHTML='<span class=err>'+esc(d.msg)+'</span>'; return; }
+  poolLoaded=true; poolHasMore=false; poolItems=d.data.items||[];
+  $('pooldetail').innerHTML='';
+  $('poolmsg').innerHTML='<span class=mut>搜索「'+esc(q)+'」共 '+poolItems.length+' 条结果</span>';
+  renderPoolGrid();
+}
+async function poolOpenDetail(i){
+  const it=poolItems[i]; if(!it) return;
+  $('pooldetail').innerHTML='<div class=mut>加载详情中…</div>';
+  const d=await api('/api/pool/series?tmdb_id='+encodeURIComponent(it.tmdb_id)
+    +'&media_type='+encodeURIComponent(it.media_type||''));
+  if(!d.ok){ $('pooldetail').innerHTML='<span class=err>'+esc(d.msg)+'</span>'; return; }
+  poolEntries=d.data.entries||[];
+  const meta=d.data.meta||it;
+  let html='<div class="card" style="margin-top:10px"><h2>'+esc(meta.title||it.title)+'</h2>';
+  if(meta.overview) html+='<div class=mut>'+esc(meta.overview)+'</div>';
+  if(!poolEntries.length){
+    html+='<div class=mut>该条目暂无可取用的源</div>';
+  } else {
+    html+='<div class="row"><button class="small grey" onclick="poolCheckAll(true)">全选</button>'
+      +'<button class="small grey" onclick="poolCheckAll(false)">全不选</button>'
+      +'<span class=mut>共 '+poolEntries.length+' 个源</span></div>';
+    html+=poolEntries.map((e,j)=>
+      '<div><label><input type="checkbox" class="poolchk" data-i="'+j+'" style="width:auto"> '
+      +esc(e.name)+'</label> <span class=mut>'
+      +(e.season!=null||e.episode!=null? 'S'+esc(e.season??'?')+'E'+esc(e.episode??'?')+' · ':'')
+      +(e.quality? esc(e.quality)+' · ':'')+poolFmtSize(e.size)+'</span></div>'
+    ).join('');
+    html+='<div class="row"><button class="green" onclick="poolIssueSelected()">⬆ 取用所选 CAS 到还原区</button></div>'
+      +'<div id="poolissuemsg" class="msg"></div>';
+  }
+  html+='</div>';
+  $('pooldetail').innerHTML=html;
+  $('pooldetail').scrollIntoView({behavior:'smooth'});
+}
+function poolCheckAll(v){
+  document.querySelectorAll('.poolchk').forEach(c=>{ c.checked=v; });
+}
+async function poolIssueSelected(){
+  const ids=[];
+  document.querySelectorAll('.poolchk').forEach(c=>{
+    if(c.checked) ids.push(poolEntries[Number(c.dataset.i)].entry_id);
+  });
+  if(!ids.length){ alert('请先勾选要取用的源'); return; }
+  $('poolissuemsg').innerHTML='<span class=mut>取用中…</span>';
+  const d=await api('/api/pool/issue', {entry_ids:ids});
+  if(!d.ok){ $('poolissuemsg').innerHTML='<span class=err>'+esc(d.msg)+'</span>'; return; }
+  let added=0;
+  for(const it of (d.data.items||[])){
+    if(batchItems.some(b=>b.b64===it.b64)) continue;
+    batchItems.push({name:it.name, b64:it.b64, src:'共享池', info:it.info});
+    added++;
+  }
+  const fails=d.data.failures||[];
+  $('poolissuemsg').innerHTML='<span class=good>已取用 '+added+' 份 CAS 并推送到还原区</span>'
+    +(fails.length? '<br><span class=err>'+fails.length+' 份失败: '
+      +fails.map(f=>esc(f.msg)).join('; ')+'</span>' : '');
+  if(added){
+    renderBatch();
+    $('restorebox').style.display='block';
+    refreshBtns();
+    syncTargetToKinds();
+    switchTab('restore');
+    window.scrollTo({top:0, behavior:'smooth'});
+  }
 }
 let inboxSaveIdx=-1;
 function seedPicker(cloud){
@@ -2476,6 +3175,12 @@ async function loadSettings(){
   $('cfgtgid').value=SETTINGS.tg_allow_id||'';
   $('cfgen189').checked = SETTINGS.tianyi_enabled!==false;
   $('cfgen139').checked = SETTINGS.mobile_enabled!==false;
+  $('cfgpoolurl').value=SETTINGS.pool_base_url||'';
+  $('cfgpoolcid').value=SETTINGS.pool_client_id||'';
+  $('tabbtn-pool').style.display = SETTINGS.pool_authorized? '' : 'none';
+  $('pooldiscbtn').style.display = SETTINGS.pool_authorized? '' : 'none';
+  $('poolstate').textContent = SETTINGS.pool_authorized?
+    ('已连接'+(SETTINGS.pool_account? ' · '+SETTINGS.pool_account : '')) : '未连接';
   applyCloudVisibility(); status();
   $('tokstate').textContent = SETTINGS.openlist_token_set? '(已设置'+(SETTINGS.openlist_token_source? ' · 来自'+SETTINGS.openlist_token_source : '')+')' : '(未设置)';
   $('authstate').textContent = SETTINGS.cas139_auth_set? '(已设置'+(SETTINGS.cas139_auth_expiry? ' · 授权到期 '+SETTINGS.cas139_auth_expiry : '')+')' : '(未设置)';
@@ -2497,6 +3202,7 @@ async function saveSettings(){
     tg_bot_token:secVal('cfgtg'), clear_tg_bot_token:$('cfgtgclear').checked,
     tg_allow_id:$('cfgtgid').value.trim(),
     tianyi_enabled:$('cfgen189').checked, mobile_enabled:$('cfgen139').checked,
+    pool_base_url:$('cfgpoolurl').value.trim(), pool_client_id:$('cfgpoolcid').value.trim(),
     clear_cas139_pass:$('cfgpassclear').checked, clear_cas139_mail_cookies:$('cfgcookclear').checked};
   const d = await api('/api/settings', body);
   $('setmsg').innerHTML = d.ok? '<span class=good>已保存</span>' : '<span class=err>'+esc(d.msg)+'</span>';

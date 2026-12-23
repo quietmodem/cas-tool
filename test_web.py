@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 import urllib.request
 import urllib.error
 
@@ -397,6 +398,99 @@ class Mock139(BaseHTTPRequestHandler):
             return
         self.send_response(404)
         self.end_headers()
+
+
+POOL_CAS = {}
+POOL_STATE = {"device_seq": 0, "polled": set(), "device_body": None}
+
+
+class MockPool(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _json(self, obj, status=200):
+        data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _body(self):
+        ln = int(self.headers.get("Content-Length", "0") or "0")
+        return self.rfile.read(ln) if ln else b""
+
+    def _authed(self):
+        return (self.headers.get("Authorization") or "").startswith("Bearer at")
+
+    def do_POST(self):
+        raw = self._body()
+        if self.path == "/api/v1/auth/app/device":
+            POOL_STATE["device_body"] = json.loads(raw or b"{}")
+            POOL_STATE["device_seq"] += 1
+            return self._json({"device_code": "dev%d" % POOL_STATE["device_seq"],
+                               "user_code": "ABCD1234",
+                               "verification_uri": "http://pool.example/device",
+                               "interval": 5, "expires_in": 600})
+        if self.path == "/api/v1/auth/app/token":
+            form = urllib.parse.parse_qs(raw.decode("utf-8"))
+            gt = (form.get("grant_type") or [""])[0]
+            if gt == "refresh_token":
+                return self._json({"access_token": "at2", "refresh_token": "rt2",
+                                   "expires_in": 3600})
+            code = (form.get("device_code") or [""])[0]
+            if code not in POOL_STATE["polled"]:
+                POOL_STATE["polled"].add(code)
+                return self._json({"error": "authorization_pending"}, status=400)
+            return self._json({"access_token": "at1", "refresh_token": "rt1",
+                               "expires_in": 3600})
+        if not self._authed():
+            return self._json({"error": "unauthorized"}, status=401)
+        if self.path == "/api/v1/issues":
+            return self._json({"cas_url": "/api/v1/issues/tok9001.cas"})
+        if self.path == "/api/v1/issues/batch":
+            return self._json({"items": [
+                {"entry_id": 9001, "cas_url": "/api/v1/issues/tok9001.cas"},
+                {"entry_id": 9002,
+                 "cas_content": POOL_CAS[9002].decode("ascii")}]})
+        return self._json({"error": "not found"}, status=404)
+
+    def do_GET(self):
+        path = urllib.parse.urlparse(self.path).path
+        if not self._authed():
+            return self._json({"error": "unauthorized"}, status=401)
+        if path == "/api/v1/auth/me":
+            return self._json({"username": "tester"})
+        if path == "/api/v1/catalog":
+            return self._json({"data": {"items": [
+                {"tmdb_id": 101, "title": "测试剧", "media_type": "tv",
+                 "poster_path": "/p1.jpg", "first_air_date": "2025-01-01",
+                 "episode_count": 2},
+                {"tmdb_id": 202, "title": "测试电影", "media_type": "movie",
+                 "poster_url": "https://img.example/x.jpg",
+                 "release_date": "2024-05-01"}], "total": 2}})
+        if path == "/api/v1/search":
+            return self._json({"items": [
+                {"tmdb_id": 101, "title": "测试剧", "media_type": "tv"}],
+                "total": 1})
+        if path == "/api/v1/series/101":
+            return self._json({"data": {"title": "测试剧", "media_type": "tv",
+                "seasons": [{"season_number": 1, "episodes": [
+                    {"episode_number": 1, "sources": [
+                        {"entry_id": 9001, "file_name": "测试剧.S01E01.mkv",
+                         "size": 1234567, "quality": "4K"}]},
+                    {"episode_number": 2, "sources": [
+                        {"entry_id": 9002, "file_name": "测试剧.S01E02.mkv",
+                         "size": 2345678, "quality": "4K"}]}]}]}})
+        if path == "/api/v1/issues/tok9001.cas":
+            data = POOL_CAS[9001]
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        return self._json({"error": "not found"}, status=404)
 
 
 def serve(cls):
@@ -1327,6 +1421,77 @@ def main():
     # jjj) 收件箱清空按钮(v2.26.0)
     html = cw2.INDEX_HTML
     check("清空收件箱前端齐备", "clearInbox" in html and "清空收件箱" in html, "")
+
+    # kkk) 共享池接入(可选功能,默认关闭;地址/客户端 ID 由用户填写)
+    POOL_CAS[9001] = ct.encode_cas({
+        "name": "测试剧.S01E01.mkv", "size": 1234567, "md5": "A" * 32,
+        "sliceMd5": "B" * 32, "sha256": "", "recover_pass": "",
+        "create_time": "1794055893"})
+    POOL_CAS[9002] = ct.encode_cas({
+        "name": "测试剧.S01E02.mkv", "size": 2345678, "md5": "C" * 32,
+        "sliceMd5": "D" * 32, "sha256": "", "recover_pass": "",
+        "create_time": "1794055893"})
+    mock_pool = serve(MockPool)
+    pool_base = "http://127.0.0.1:%d" % mock_pool.server_address[1]
+    st, d, _ = req("POST", base + "/api/settings",
+                   {"pool_base_url": pool_base, "pool_client_id": "csc_test"})
+    check("共享池设置保存且未授权", d["ok"] and d["data"]["pool_authorized"] is False
+          and d["data"]["pool_base_url"] == pool_base, d)
+    st, d, _ = req("POST", base + "/api/pool/device", {})
+    check("共享池设备码发起", d["ok"] and d["data"]["user_code"] == "ABCD1234"
+          and POOL_STATE["device_body"]["client_id"] == "csc_test"
+          and POOL_STATE["device_body"]["scope"] == "catalog:read issues:write quota:read"
+          and bool(POOL_STATE["device_body"].get("device_id")), d)
+    dev_code = d["data"]["device_code"]
+    st, d, _ = req("POST", base + "/api/pool/token", {"device_code": dev_code})
+    check("共享池授权等待中", d["ok"] and d["data"].get("pending") is True, d)
+    st, d, _ = req("POST", base + "/api/pool/token", {"device_code": dev_code})
+    check("共享池授权成功并取账号名", d["ok"] and d["data"]["authorized"] is True
+          and d["data"]["account"] == "tester", d)
+    st, d, _ = req("GET", base + "/api/settings")
+    check("共享池已授权且令牌不回显", d["data"]["pool_authorized"] is True
+          and "pool_access_token" not in d["data"]
+          and "pool_refresh_token" not in d["data"], d)
+    st, d, _ = req("GET", base + "/api/pool/catalog?page=1")
+    check("共享池目录浏览归一化", d["ok"] and len(d["data"]["items"]) == 2
+          and d["data"]["items"][0]["title"] == "测试剧"
+          and d["data"]["items"][0]["poster"].endswith("/p1.jpg")
+          and d["data"]["items"][1]["media_type"] == "movie", d)
+    st, d, _ = req("GET", base + "/api/pool/search?q=" + urllib.parse.quote("测试剧"))
+    check("共享池搜索", d["ok"] and len(d["data"]["items"]) == 1, d)
+    st, d, _ = req("GET", base + "/api/pool/series?tmdb_id=101&media_type=tv")
+    check("共享池详情递归收集源", d["ok"] and len(d["data"]["entries"]) == 2
+          and d["data"]["entries"][0]["entry_id"] == 9001
+          and d["data"]["entries"][0]["season"] == 1
+          and d["data"]["entries"][1]["episode"] == 2, d)
+    st, d, _ = req("POST", base + "/api/pool/issue", {"entry_ids": [9001]})
+    check("共享池单取 CAS(下载地址)", d["ok"] and len(d["data"]["items"]) == 1
+          and d["data"]["items"][0]["info"]["name"] == "测试剧.S01E01.mkv"
+          and "tianyi" in d["data"]["items"][0]["info"]["kind"], d)
+    st, d, _ = req("POST", base + "/api/pool/issue", {"entry_ids": [9001, 9002]})
+    check("共享池批量取 CAS(地址+内嵌)", d["ok"] and len(d["data"]["items"]) == 2
+          and d["data"]["items"][1]["info"]["name"] == "测试剧.S01E02.mkv", d)
+    st, d, _ = req("GET", base + "/api/pool/diag")
+    check("共享池诊断仅结构无令牌", d["ok"] and "catalog" in d["data"]
+          and "at1" not in json.dumps(d["data"]), d)
+    html = cw2.INDEX_HTML
+    check("共享池前端齐备且不预置站点信息", "tabbtn-pool" in html
+          and "cfgpoolurl" in html and "poolConnect" in html
+          and 'id="cfgpoolurl" placeholder="如 https://example.com"' in html
+          and 'id="cfgpoolcid" placeholder="应用登记后获得的 client_id"' in html, "")
+    st, d, _ = req("POST", base + "/api/settings", {"pool_client_id": "csc_other"})
+    check("共享池改客户端 ID 清除授权", d["ok"] and d["data"]["pool_authorized"] is False, d)
+    req("POST", base + "/api/settings", {"pool_client_id": "csc_test"})
+    st, d, _ = req("POST", base + "/api/pool/device", {})
+    dev_code = d["data"]["device_code"]
+    req("POST", base + "/api/pool/token", {"device_code": dev_code})
+    st, d, _ = req("POST", base + "/api/pool/token", {"device_code": dev_code})
+    check("共享池重新授权", d["ok"] and d["data"]["authorized"] is True, d)
+    st, d, _ = req("POST", base + "/api/pool/disconnect", {})
+    st2, d2, _ = req("GET", base + "/api/settings")
+    check("共享池断开清除令牌", d["ok"] and d2["data"]["pool_authorized"] is False, d2)
+    st, d, _ = req("GET", base + "/api/pool/catalog?page=1")
+    check("共享池未授权浏览报错", not d["ok"] and "授权" in d["msg"], d)
 
     # g) 还原到天翼(经 mock OpenList 种子接口)
     st, d, _ = req("POST", base + "/api/restore189",
