@@ -39,7 +39,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.27.3"
+VERSION = "2.27.4"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1477,6 +1477,8 @@ def pool_series(tmdb_id, media_type, season=None):
                 if not isinstance(s, dict) or s.get("entry_id") is None:
                     continue
                 variant = str(s.get("variant") or "")
+                if variant.lower() == "unknown":
+                    variant = ""
                 label = "S%02dE%02d" % (int(cur_season or 0), int(ep_no or 0)) \
                     if ep_no is not None else "条目"
                 entries.append({
@@ -3014,12 +3016,13 @@ async function poolOpenDetail(i, season){
     html+='<div class="row"><button class="small grey" onclick="poolCheckAll(true)">全选</button>'
       +'<button class="small grey" onclick="poolCheckAll(false)">全不选</button>'
       +'<span class=mut>共 '+poolEntries.length+' 个源</span></div>';
-    html+=poolEntries.map((e,j)=>
-      '<div><label><input type="checkbox" class="poolchk" data-i="'+j+'" style="width:auto"> '
-      +esc(e.name)+'</label> <span class=mut>'
-      +(e.season!=null||e.episode!=null? 'S'+esc(e.season??'?')+'E'+esc(e.episode??'?')+' · ':'')
-      +(e.quality? esc(e.quality)+' · ':'')+poolFmtSize(e.size)+'</span></div>'
-    ).join('');
+    html+='<div class="row" style="margin:6px 0"><input id="poolfilter" class="grow" placeholder="输入关键字筛选,多个关键字用空格分隔,如:S01E16 2160p" oninput="applyPoolFilter()">'
+      +'<button class="small grey" onclick="poolClearFilter()">清除</button>'
+      +'<span class=mut id="poolcount"></span></div>';
+    html+='<div id="poolentrylist">'+poolEntries.map((e,j)=>
+      '<div data-kw="'+esc(e.name+' '+(e.quality||''))+'"><label><input type="checkbox" class="poolchk" data-i="'+j+'" style="width:auto"> '
+      +esc(e.name)+'</label> <span class=mut>'+poolFmtSize(e.size)+'</span></div>'
+    ).join('')+'</div>';
     html+='<div class="row"><button class="green" onclick="poolIssueSelected()">⬆ 取用所选 CAS 到还原区</button></div>'
       +'<div id="poolissuemsg" class="msg"></div>';
   }
@@ -3027,8 +3030,15 @@ async function poolOpenDetail(i, season){
   $('pooldetail').innerHTML=html;
   $('pooldetail').scrollIntoView({behavior:'smooth'});
 }
+function poolClearFilter(){ $('poolfilter').value=''; applyPoolFilter(); }
+function applyPoolFilter(){
+  applyListFilter($('poolentrylist'), $('poolfilter'), $('poolcount'));
+}
 function poolCheckAll(v){
-  document.querySelectorAll('.poolchk').forEach(c=>{ c.checked=v; });
+  document.querySelectorAll('.poolchk').forEach(c=>{
+    if(v && !rowVisible(c)) return;
+    c.checked=v;
+  });
 }
 async function poolIssueSelected(){
   const ids=[];
