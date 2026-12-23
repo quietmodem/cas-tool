@@ -39,7 +39,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.27.5"
+VERSION = "2.27.6"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -353,6 +353,23 @@ def delete_job_cas(jid):
     return "CAS 文件已删除"
 
 
+def _fmt_speed(bps):
+    if bps >= MIB:
+        return "%.1f MB/s" % (bps / MIB)
+    if bps >= 1024:
+        return "%.0f KB/s" % (bps / 1024)
+    return "%d B/s" % bps
+
+
+def _fmt_eta(sec):
+    sec = int(sec)
+    if sec >= 3600:
+        return "%d 小时 %d 分" % (sec // 3600, sec % 3600 // 60)
+    if sec >= 60:
+        return "%d 分 %d 秒" % (sec // 60, sec % 60)
+    return "%d 秒" % sec
+
+
 def _run_gen(jid, size, opener, name, uploader):
     """流式读取一遍算完 md5/逐片 md5/sha256,生成双填 .cas。
     opener() 返回可 read 的响应;uploader(cas_bytes) 可选,返回上传到的位置。"""
@@ -365,6 +382,8 @@ def _run_gen(jid, size, opener, name, uploader):
         pieces = []
         buf = bytearray()
         done = 0
+        t0 = time.time()
+        last_t, last_done, speed = t0, 0, 0.0
         with resp:
             while True:
                 chunk = resp.read(4 * MIB)
@@ -379,8 +398,18 @@ def _run_gen(jid, size, opener, name, uploader):
                     pieces.append(hashlib.md5(piece).hexdigest().upper())
                     whole_md5.update(piece)
                 if size > 0:
+                    now = time.time()
+                    if now - last_t >= 1:
+                        inst = (done - last_done) / (now - last_t)
+                        speed = inst if not speed else speed * 0.7 + inst * 0.3
+                        last_t, last_done = now, done
+                    msg = "已读 %s / %s" % (ct.fmt_size(done), ct.fmt_size(size))
+                    if speed > 0:
+                        msg += " · %s" % _fmt_speed(speed)
+                        if done < size:
+                            msg += " · 剩余约 %s" % _fmt_eta((size - done) / speed)
                     job_update(jid, progress=round(done * 100 / size, 1),
-                               message="已读 %s / %s" % (ct.fmt_size(done), ct.fmt_size(size)))
+                               message=msg)
         if buf:
             piece = bytes(buf)
             pieces.append(hashlib.md5(piece).hexdigest().upper())
@@ -403,7 +432,12 @@ def _run_gen(jid, size, opener, name, uploader):
         if uploader:
             job_update(jid, message="正在将CAS文件保存至同目录 ...")
             result["uploaded_to"] = uploader(cas_bytes)
-        job_update(jid, status="done", progress=100, message="完成", result=result)
+        elapsed = time.time() - t0
+        msg = "完成"
+        if elapsed > 0 and done > 0:
+            msg += " · 平均 %s · 用时 %s" % (_fmt_speed(done / elapsed),
+                                               _fmt_eta(elapsed))
+        job_update(jid, status="done", progress=100, message=msg, result=result)
     except Exception as e:  # noqa: BLE001
         job_update(jid, status="error", message=str(e)[:300])
 
