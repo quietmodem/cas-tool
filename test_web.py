@@ -1448,12 +1448,12 @@ def main():
     mock_pool = serve(MockPool)
     pool_base = "http://127.0.0.1:%d" % mock_pool.server_address[1]
     st, d, _ = req("POST", base + "/api/settings",
-                   {"pool_base_url": pool_base, "pool_client_id": "csc_test"})
+                   {"pool_base_url": pool_base, "pool_client_id": "test-client-id"})
     check("共享池设置保存且未授权", d["ok"] and d["data"]["pool_authorized"] is False
           and d["data"]["pool_base_url"] == pool_base, d)
     st, d, _ = req("POST", base + "/api/pool/device", {})
     check("共享池设备码发起", d["ok"] and d["data"]["user_code"] == "ABCD1234"
-          and POOL_STATE["device_body"]["client_id"] == "csc_test"
+          and POOL_STATE["device_body"]["client_id"] == "test-client-id"
           and POOL_STATE["device_body"]["scope"] == "catalog:read issues:write quota:read"
           and bool(POOL_STATE["device_body"].get("device_id"))
           and POOL_STATE["device_body"].get("device_name") == "NAS", d)
@@ -1497,9 +1497,9 @@ def main():
           and "cfgpoolurl" in html and "poolConnect" in html
           and 'id="cfgpoolurl" placeholder="如 https://example.com"' in html
           and 'id="cfgpoolcid" placeholder="应用登记后获得的 client_id"' in html, "")
-    st, d, _ = req("POST", base + "/api/settings", {"pool_client_id": "csc_other"})
+    st, d, _ = req("POST", base + "/api/settings", {"pool_client_id": "other-client-id"})
     check("共享池改客户端 ID 清除授权", d["ok"] and d["data"]["pool_authorized"] is False, d)
-    req("POST", base + "/api/settings", {"pool_client_id": "csc_test"})
+    req("POST", base + "/api/settings", {"pool_client_id": "test-client-id"})
     st, d, _ = req("POST", base + "/api/pool/device", {})
     dev_code = d["data"]["device_code"]
     req("POST", base + "/api/pool/token", {"device_code": dev_code})
