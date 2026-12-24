@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.31.4"
+VERSION = "2.32.0"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1471,18 +1471,49 @@ def _pool_norm_item(base, x):
             "in_pool": x.get("in_pool", True)}
 
 
-def pool_catalog(page=1, limit=60):
+def pool_catalog(page=1, limit=60, order="", media_type="", year="",
+                 category=""):
     base, _cid = _pool_cfg()
-    data = pool_request("GET", "/api/v1/catalog",
-                        query={"page": page, "page_num": page,
-                               "offset": (page - 1) * limit,
-                               "page_size": limit, "limit": limit},
+    query = {"page": page, "page_num": page,
+             "offset": (page - 1) * limit,
+             "page_size": limit, "limit": limit}
+    if order:
+        query["order"] = order
+        query["sort"] = order
+    if media_type:
+        query["media_type"] = media_type
+        query["type"] = media_type
+    if year:
+        query["year"] = year
+    if category:
+        query["category"] = category
+    data = pool_request("GET", "/api/v1/catalog", query=query,
                         diag_key="catalog")
     items, total, has_more = _pool_list_and_total(data)
     out = [y for y in (_pool_norm_item(base, x) for x in items) if y]
     if has_more is None:
         has_more = bool(total and page * limit < int(total)) or len(items) >= limit
-    return {"items": out, "page": page, "total": total, "has_more": bool(has_more)}
+    applied = data.get("applied") if isinstance(data, dict) else None
+    return {"items": out, "page": page, "total": total,
+            "has_more": bool(has_more), "applied": applied}
+
+
+def pool_categories(media_type=""):
+    query = {"media_type": media_type} if media_type else None
+    data = pool_request("GET", "/api/v1/categories", query=query,
+                        diag_key="categories")
+    items, _t, _h = _pool_list_and_total(data)
+    out = []
+    for x in items:
+        if isinstance(x, str):
+            out.append({"name": x, "count": None})
+        elif isinstance(x, dict):
+            name = (x.get("name") or x.get("label") or x.get("category")
+                    or x.get("value") or "")
+            if name:
+                out.append({"name": str(name),
+                            "count": x.get("count") or x.get("total")})
+    return out
 
 
 def pool_search(q):
@@ -2265,7 +2296,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.ok(load_inbox())
             if path == "/api/pool/catalog":
                 page = int((qs.get("page") or ["1"])[0] or 1)
-                return self.ok(pool_catalog(page=page))
+                return self.ok(pool_catalog(
+                    page=page, order=(qs.get("order") or [""])[0],
+                    media_type=(qs.get("media_type") or [""])[0],
+                    year=(qs.get("year") or [""])[0],
+                    category=(qs.get("category") or [""])[0]))
+            if path == "/api/pool/categories":
+                return self.ok(pool_categories(
+                    (qs.get("media_type") or [""])[0]))
             if path == "/api/pool/search":
                 return self.ok(pool_search((qs.get("q") or [""])[0]))
             if path == "/api/pool/series":
@@ -2938,6 +2976,25 @@ button:disabled{opacity:.35}
 <div class="row"><input id="poolq" class="grow" placeholder="搜索片名" onkeydown="if(event.key==='Enter')poolSearch()">
 <button class="small green" onclick="poolSearch()">搜索</button>
 <button class="small grey" onclick="poolLoadCatalog(1,false)">浏览全部</button></div>
+<div class="row" id="poolfilter">
+<span class="mut">排序</span>
+<button class="small grey" data-order="recent_update" onclick="poolSetFilter('order','recent_update')">最近更新</button>
+<button class="small grey" data-order="recent_added" onclick="poolSetFilter('order','recent_added')">最新入库</button>
+<button class="small grey" data-order="gap_desc" onclick="poolSetFilter('order','gap_desc')">缺集最多</button>
+<span class="mut">类型</span>
+<button class="small grey" data-type="" onclick="poolSetFilter('type','')">全部</button>
+<button class="small grey" data-type="tv" onclick="poolSetFilter('type','tv')">剧集</button>
+<button class="small grey" data-type="movie" onclick="poolSetFilter('type','movie')">电影</button>
+</div>
+<div class="row">
+<span class="mut">分类</span>
+<select id="poolcat" onchange="poolSetFilter('category',this.value)"><option value="">全部</option></select>
+<span class="mut">年份</span>
+<select id="poolyear" onchange="poolSetFilter('year',this.value)">
+<option value="">全部</option></select>
+<input id="poolyearcustom" placeholder="指定年份" style="width:90px"
+ onkeydown="if(event.key==='Enter')poolSetFilter('year',this.value.trim())">
+</div>
 <div id="poolmsg" class="msg"></div>
 <div id="poolgrid" style="display:flex;flex-wrap:wrap;gap:10px;margin-top:8px"></div>
 <div class="row" id="poolmore" style="display:none"><button class="grey" onclick="poolLoadMore()">加载更多</button></div>
@@ -3380,7 +3437,7 @@ function switchTab(name){
     $('tabbtn-'+n).classList.toggle('on', n===name);
   }
   if(name==='inbox') loadInbox();
-  if(name==='pool' && !poolLoaded) poolLoadCatalog(1,false);
+  if(name==='pool' && !poolLoaded){ poolLoadCategories(); poolLoadCatalog(1,false); }
 }
 let inboxItems=[];
 async function loadInbox(){
@@ -3460,6 +3517,30 @@ function pushInboxToRestore(){
   window.scrollTo({top:0, behavior:'smooth'});
 }
 let poolLoaded=false, poolPage=1, poolHasMore=false, poolItems=[], poolEntries=[], poolPollTimer=null;
+let poolFilter={order:'recent_update', type:'', year:'', category:''};
+function poolMarkFilter(){
+  document.querySelectorAll('#poolfilter [data-order]').forEach(b=>
+    b.className='small '+(b.dataset.order===poolFilter.order? 'green':'grey'));
+  document.querySelectorAll('#poolfilter [data-type]').forEach(b=>
+    b.className='small '+(b.dataset.type===poolFilter.type? 'green':'grey'));
+}
+function poolSetFilter(k, v){
+  poolFilter[k]=v; poolMarkFilter();
+  if(k==='type') poolLoadCategories();
+  poolLoadCatalog(1,false);
+}
+async function poolLoadCategories(){
+  const sel=$('poolcat'); if(!sel) return;
+  const d=await api('/api/pool/categories?media_type='+encodeURIComponent(poolFilter.type));
+  const cur=poolFilter.category;
+  sel.innerHTML='<option value="">全部</option>'+((d.ok? d.data:[])||[]).map(c=>
+    '<option value="'+esc(c.name)+'"'+(c.name===cur? ' selected':'')+'>'
+    +esc(c.name)+(c.count!=null? ' ('+c.count+')':'')+'</option>').join('');
+}
+(function(){ const y=$('poolyear'); if(!y) return;
+  const now=new Date().getFullYear();
+  for(let i=0;i<8;i++) y.innerHTML+='<option value="'+(now-i)+'">'+(now-i)+'</option>';
+})();
 function poolFmtSize(n){
   n=Number(n); if(!n) return '';
   const u=['B','KB','MB','GB','TB']; let i=0;
@@ -3518,7 +3599,11 @@ function renderPoolGrid(){
 }
 async function poolLoadCatalog(page, append){
   $('poolmsg').innerHTML='<span class=mut>加载中…</span>';
-  const d=await api('/api/pool/catalog?page='+page);
+  poolMarkFilter();
+  const qs=new URLSearchParams({page:page, order:poolFilter.order,
+    media_type:poolFilter.type, year:poolFilter.year,
+    category:poolFilter.category});
+  const d=await api('/api/pool/catalog?'+qs.toString());
   if(!d.ok){ $('poolmsg').innerHTML='<span class=err>'+esc(d.msg)+'</span>'; return; }
   poolLoaded=true; poolPage=d.data.page; poolHasMore=!!d.data.has_more;
   poolItems = append? poolItems.concat(d.data.items||[]) : (d.data.items||[]);
