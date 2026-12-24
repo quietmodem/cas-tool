@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.34.0"
+VERSION = "2.34.1"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1991,17 +1991,24 @@ def _strm_play_resolve(entry_id, name, rel_dir, temp, s):
                        if p and p not in (".", ".."))
         if strm_dir and rel and not hit.get("archived"):
             def _archive():
-                try:
-                    ol_put(strm_dir + "/" + rel + "/" + fname + ".cas",
-                           base64.b64decode(cas_b64))
-                    with _STRM_CACHE_LOCK:
-                        c = _strm_cache_load()
-                        c[str(entry_id)] = dict(c.get(str(entry_id)) or {},
-                                                cas_b64=cas_b64, name=fname,
-                                                archived=True)
-                        _strm_cache_save(c)
-                except Exception:  # noqa: BLE001
-                    pass
+                for attempt in range(3):
+                    try:
+                        ol_put(strm_dir + "/" + rel + "/" + fname + ".cas",
+                               base64.b64decode(cas_b64))
+                        with _STRM_CACHE_LOCK:
+                            c = _strm_cache_load()
+                            c[str(entry_id)] = dict(
+                                c.get(str(entry_id)) or {},
+                                cas_b64=cas_b64, name=fname, archived=True)
+                            _strm_cache_save(c)
+                        return
+                    except Exception as e:  # noqa: BLE001
+                        if attempt == 2:
+                            _STRM_LOG.append(
+                                {"ts": int(time.time()),
+                                 "entry_id": str(entry_id),
+                                 "result": "archive_fail", "error": str(e)})
+                        time.sleep(2)
             threading.Thread(target=_archive, daemon=True).start()
     dest = temp + "/" + fname
 
