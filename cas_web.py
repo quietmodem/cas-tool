@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.29.0"
+VERSION = "2.29.1"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1788,10 +1788,12 @@ def pool_strm_generate(body, host):
             else:
                 name = folder
                 dest_dir = "%s/%s" % (strm_dir, folder)
-            url = "%s/play/%s?t=%s&name=%s" % (
+            rel_dir = dest_dir[len(strm_dir):].lstrip("/")
+            url = "%s/play/%s?t=%s&name=%s&p=%s" % (
                 base, urllib.parse.quote(str(e["entry_id"])),
                 urllib.parse.quote(s["strm_token"]),
-                urllib.parse.quote(name))
+                urllib.parse.quote(name),
+                urllib.parse.quote(rel_dir))
             _ol_mkdir_p(dest_dir)
             ol_put(dest_dir + "/" + name + ".strm", url.encode("utf-8"))
             written += 1
@@ -1800,7 +1802,7 @@ def pool_strm_generate(body, host):
     return {"count": written, "dir": strm_dir + "/" + folder}
 
 
-def strm_play_url(entry_id, token, name):
+def strm_play_url(entry_id, token, name, rel_dir=""):
     """点播解析:校验令牌,取 CAS(缓存),还原到中转目录,返回直链。"""
     s = load_settings()
     want = s.get("strm_token") or ""
@@ -1826,6 +1828,20 @@ def strm_play_url(entry_id, token, name):
             cache[str(entry_id)] = {"cas_b64": cas_b64, "name": fname,
                                     "ts": int(time.time())}
             _strm_cache_save(cache)
+        # CAS 归档到 STRM 同目录(失败不影响播放)
+        strm_dir = (s.get("strm_dir") or "").rstrip("/")
+        rel = "/".join(p for p in str(rel_dir or "").split("/")
+                       if p and p not in (".", ".."))
+        if strm_dir and rel and not hit.get("archived"):
+            try:
+                ol_put(strm_dir + "/" + rel + "/" + fname + ".cas",
+                       base64.b64decode(cas_b64))
+                cache[str(entry_id)] = dict(cache.get(str(entry_id)) or {},
+                                            cas_b64=cas_b64, name=fname,
+                                            archived=True)
+                _strm_cache_save(cache)
+            except Exception:  # noqa: BLE001
+                pass
     dest = temp + "/" + fname
     info = None
     try:
@@ -1961,7 +1977,8 @@ class Handler(BaseHTTPRequestHandler):
             entry_id = urllib.parse.unquote(path[len("/play/"):])
             try:
                 url = strm_play_url(entry_id, (qs.get("t") or [""])[0],
-                                    (qs.get("name") or [""])[0])
+                                    (qs.get("name") or [""])[0],
+                                    (qs.get("p") or [""])[0])
             except PermissionError as e:
                 return self.fail(str(e), status=403)
             except Exception as e:  # noqa: BLE001

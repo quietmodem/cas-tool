@@ -1524,6 +1524,10 @@ def main():
         play_status, play_loc = e.code, e.headers.get("Location") or ""
     check("STRM 点播解析 302 直链", play_status == 302 and "/raw" in play_loc,
           (play_status, play_loc))
+    check("STRM 点播 CAS 归档到同目录",
+          any(urllib.parse.unquote(p or "").endswith(".mkv.cas")
+              for p, b in captured["put"][put_before:]),
+          captured["put"][put_before:])
     st, d, _ = req("GET", base + "/play/9001?t=wrong-token")
     check("STRM 错令牌 403", st == 403, (st, d))
     st, d, _ = req("GET", base + "/api/pool/diag")
