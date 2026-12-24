@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.33.8"
+VERSION = "2.34.0"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1833,8 +1833,9 @@ def _ol_mkdir_p(path):
             pass
 
 
-def _pool_best_entries(body):
-    """全部季每集选一个最佳源,返回 [(season, episode, entry)]。"""
+def _pool_best_entries(body, multi=False):
+    """全部季每集选源,返回 [(season, episode, entry)]。
+    multi=True 时每集每个分辨率各选一个最佳源(entry 带 _variant 标签)。"""
     first = pool_series(body.get("tmdb_id"), body.get("media_type") or "", "")
     seasons = first.get("seasons") or []
     by_season = {}
@@ -1849,12 +1850,27 @@ def _pool_best_entries(body):
     for sn, entries in by_season.items():
         best = {}
         for e in entries:
-            key = (e.get("season"), e.get("episode"))
+            if multi:
+                q = str(e.get("quality") or "")
+                m = re.search(r"(4320|2160|1440|1080|720|480)p?", q)
+                variant = (m.group(1) + "p") if m else ""
+                e = dict(e, _variant=variant)
+                key = (e.get("season"), e.get("episode"), variant)
+            else:
+                key = (e.get("season"), e.get("episode"))
             if key not in best or _strm_score(e) > _strm_score(best[key]):
                 best[key] = e
-        for (season, episode), e in sorted(
-                best.items(), key=lambda kv: (kv[0][0] or 0, kv[0][1] or 0)):
-            out.append((season, episode, e))
+        # 同集只有一个版本时不带分辨率后缀
+        counts = {}
+        for k in best:
+            counts[(k[0], k[1])] = counts.get((k[0], k[1]), 0) + 1
+        for key, e in sorted(
+                best.items(),
+                key=lambda kv: (kv[0][0] or 0, kv[0][1] or 0,
+                                -_strm_score(kv[1])[0])):
+            if counts.get((key[0], key[1]), 0) <= 1:
+                e = dict(e, _variant="")
+            out.append((key[0], key[1], e))
     return out
 
 
@@ -1876,17 +1892,17 @@ def pool_strm_generate(body, host):
     folder = title + (" (%s)" % year if year else "")
     written = 0
     is_movie = str(body.get("media_type") or "").lower() == "movie"
-    entries = _pool_best_entries(body)
-    if is_movie and entries:
-        entries = entries[:1]
+    entries = _pool_best_entries(body, multi=True)
     for season, episode, e in entries:
         if True:
+            variant = e.get("_variant") or ""
+            suffix = "." + variant if variant else ""
             if not is_movie and season is not None and episode is not None:
                 label = "S%02dE%02d" % (season, episode)
-                name = "%s.%s" % (folder, label)
+                name = "%s.%s%s" % (folder, label, suffix)
                 dest_dir = "%s/%s/Season %02d" % (strm_dir, folder, season)
             else:
-                name = folder
+                name = folder + suffix
                 dest_dir = "%s/%s" % (strm_dir, folder)
             rel_dir = dest_dir[len(strm_dir):].lstrip("/")
             url = "%s/play/%s?t=%s&name=%s&p=%s" % (
