@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.33.3"
+VERSION = "2.33.5"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1883,6 +1883,7 @@ _STRM_LOG = []
 _STRM_ENTRY_LOCKS = {}
 _STRM_ENTRY_LOCKS_GUARD = threading.Lock()
 _STRM_URL_CACHE = {}
+_STRM_FAIL_NOTIFIED = {}
 
 
 def _strm_entry_lock(entry_id):
@@ -1986,10 +1987,20 @@ def _strm_play_resolve(entry_id, name, rel_dir, temp, s):
             if not ok:
                 raise ValueError("还原失败: %s" % msg)
         deadline = time.time() + 30
+        last_refresh = 0
         while time.time() < deadline and not url:
             url = _fetch()
             if not url:
-                time.sleep(0.3)
+                # 秒传后 OpenList 目录缓存可能不立即出现新文件,定期强制刷新
+                if time.time() - last_refresh >= 2:
+                    last_refresh = time.time()
+                    try:
+                        ol_list(temp, refresh=True)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    url = _fetch()
+                if not url:
+                    time.sleep(0.3)
     if not url:
         raise ValueError("还原后未取到播放直链,请稍后重试")
     _STRM_URL_CACHE[str(entry_id)] = (url, time.time())
@@ -2316,6 +2327,20 @@ class Handler(BaseHTTPRequestHandler):
                 _STRM_LOG.append({"ts": int(time.time()), "entry_id": entry_id,
                                   "result": "502", "ms": int((time.time() - t0) * 1000),
                                   "error": str(e)})
+                # 点播还原失败 TG 通知(同集 1 小时内只发一次,避免重试刷屏)
+                last = _STRM_FAIL_NOTIFIED.get(entry_id, 0)
+                if time.time() - last > 3600:
+                    _STRM_FAIL_NOTIFIED[entry_id] = time.time()
+                    s = load_settings()
+                    token = (s.get("tg_bot_token") or "").strip()
+                    allow = (s.get("tg_allow_id") or "").strip()
+                    if token and allow:
+                        try:
+                            tg_send(token, allow,
+                                    "点播还原失败:%s\n%s"
+                                    % ((qs.get("name") or [entry_id])[0], e))
+                        except Exception:  # noqa: BLE001
+                            pass
                 return self.fail(str(e), status=502)
             _STRM_LOG.append({"ts": int(time.time()), "entry_id": entry_id,
                               "result": "302",
