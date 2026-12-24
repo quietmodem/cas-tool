@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.33.7"
+VERSION = "2.33.8"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1875,9 +1875,13 @@ def pool_strm_generate(body, host):
     year = str(body.get("year") or "").strip()
     folder = title + (" (%s)" % year if year else "")
     written = 0
-    for season, episode, e in _pool_best_entries(body):
+    is_movie = str(body.get("media_type") or "").lower() == "movie"
+    entries = _pool_best_entries(body)
+    if is_movie and entries:
+        entries = entries[:1]
+    for season, episode, e in entries:
         if True:
-            if season is not None and episode is not None:
+            if not is_movie and season is not None and episode is not None:
                 label = "S%02dE%02d" % (season, episode)
                 name = "%s.%s" % (folder, label)
                 dest_dir = "%s/%s/Season %02d" % (strm_dir, folder, season)
