@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.31.0"
+VERSION = "2.31.1"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1824,14 +1824,23 @@ def pool_strm_generate(body, host):
     return {"count": written, "dir": strm_dir + "/" + folder}
 
 
-_STRM_PENDING = {}
+_STRM_RECENT = []
+_STRM_LOG = []
+
+
+def _strm_burst(entry_id):
+    """记录本次未还原请求,返回近 20 秒不同条目数(刮削探针是密集多条目)。"""
+    now = time.time()
+    _STRM_RECENT.append((now, str(entry_id)))
+    del _STRM_RECENT[:-200]
+    return len({e for ts, e in _STRM_RECENT if now - ts <= 20})
 
 
 class _StrmProbe(Exception):
     pass
 
 
-def strm_play_url(entry_id, token, name, rel_dir=""):
+def strm_play_url(entry_id, token, name, rel_dir="", ua="", range_hdr=""):
     """点播解析:校验令牌,取 CAS(缓存),还原到中转目录,返回直链。"""
     s = load_settings()
     want = s.get("strm_token") or ""
@@ -1840,20 +1849,25 @@ def strm_play_url(entry_id, token, name, rel_dir=""):
     temp = (s.get("strm_temp_dir") or "").rstrip("/")
     if not temp:
         raise ValueError("尚未配置 STRM 中转目录")
+    _STRM_LOG.append({"ts": int(time.time()), "entry_id": str(entry_id),
+                      "name": name, "ua": ua, "range": range_hdr})
+    del _STRM_LOG[:-50]
+    # 防刮削误触发:刮削探针是短时间内密集请求多个不同条目,真点播是单个条目。
+    # 未还原条目先短暂等待观察是否出现密集请求,是探针则 503 不还原,
+    # 单个请求则同一次请求内直接还原播放,无需二次点播。
+    if s.get("strm_antiprobe") != "0":
+        cached = (_strm_cache_load().get(str(entry_id)) or {}).get("cas_b64")
+        if not cached:
+            if _strm_burst(entry_id) >= 3:
+                raise _StrmProbe()
+            time.sleep(3)
+            if _strm_burst(entry_id) >= 3:
+                raise _StrmProbe()
     with _STRM_CACHE_LOCK:
         cache = _strm_cache_load()
         hit = cache.get(str(entry_id)) or {}
         cas_b64 = hit.get("cas_b64") or ""
         fname = hit.get("name") or ""
-        # 防刮削误触发:Infuse 刮削会逐集请求 STRM 链接探媒体信息,
-        # 未还原条目首次请求只登记并返回 503,短时间内再次请求(真点播)才还原
-        if s.get("strm_antiprobe") != "0" and not cas_b64:
-            now = time.time()
-            first = _STRM_PENDING.get(str(entry_id), 0)
-            if now - first > 900:
-                _STRM_PENDING[str(entry_id)] = now
-                raise _StrmProbe()
-            _STRM_PENDING.pop(str(entry_id), None)
         if not cas_b64:
             d = pool_issue([entry_id], {str(entry_id): name} if name else {})
             items = d.get("items") or []
@@ -2188,9 +2202,11 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 url = strm_play_url(entry_id, (qs.get("t") or [""])[0],
                                     (qs.get("name") or [""])[0],
-                                    (qs.get("p") or [""])[0])
+                                    (qs.get("p") or [""])[0],
+                                    self.headers.get("User-Agent") or "",
+                                    self.headers.get("Range") or "")
             except _StrmProbe:
-                return self.fail("首次请求已登记,请再次点播", status=503)
+                return self.fail("疑似刮削探针,已跳过还原", status=503)
             except PermissionError as e:
                 return self.fail(str(e), status=403)
             except Exception as e:  # noqa: BLE001
@@ -2221,7 +2237,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/pool/strm/follows":
                 return self.ok(strm_follows_load())
             if path == "/api/pool/diag":
-                return self.ok(_POOL_DIAG)
+                return self.ok(dict(_POOL_DIAG, play_log=_STRM_LOG[-20:]))
             if path == "/api/list":
                 return self.api_list(qs)
             if path == "/api/jobs":
@@ -2976,7 +2992,7 @@ button:disabled{opacity:.35}
 <input id="cfgstrmcron" placeholder="0 4 * * *">
 <label class="mut">中转目录保留天数(超期自动删除,0 = 不清理)</label>
 <input id="cfgstrmkeep" type="number" min="0" placeholder="30">
-<label><input type="checkbox" id="cfgstrmantiprobe"> 防刮削误触发(未还原集首次请求不还原,再次点播才还原,避免刮削把整部剧还原)</label>
+<label><input type="checkbox" id="cfgstrmantiprobe"> 防刮削误触发(密集请求多集判定为刮削探针不还原,单个点播直接播放)</label>
 <label class="mut">追剧列表(按上方 cron 自动检查新集并更新 STRM)</label>
 <div id="strmfollows"></div>
 <div class="row"><button class="small grey" onclick="strmCheckNow()">立即检查更新</button>

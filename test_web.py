@@ -1525,14 +1525,7 @@ def main():
         play_status, play_loc = 200, ""
     except urllib.error.HTTPError as e:
         play_status, play_loc = e.code, e.headers.get("Location") or ""
-    check("STRM 防刮削首次请求 503 不还原", play_status == 503,
-          (play_status, play_loc))
-    try:
-        opener.open(base + play_path, timeout=30)
-        play_status, play_loc = 200, ""
-    except urllib.error.HTTPError as e:
-        play_status, play_loc = e.code, e.headers.get("Location") or ""
-    check("STRM 点播解析 302 直链", play_status == 302 and "/raw" in play_loc,
+    check("STRM 单个点播直接 302 直链", play_status == 302 and "/raw" in play_loc,
           (play_status, play_loc))
     check("STRM 点播 CAS 归档到同目录",
           any(urllib.parse.unquote(p or "").endswith(".mkv.cas")
