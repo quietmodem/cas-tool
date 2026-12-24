@@ -1528,6 +1528,18 @@ def main():
           any(urllib.parse.unquote(p or "").endswith(".mkv.cas")
               for p, b in captured["put"][put_before:]),
           captured["put"][put_before:])
+    st, d, _ = req("POST", base + "/api/pool/strm/follow",
+                   {"action": "add", "tmdb_id": 101, "media_type": "tv",
+                    "title": "测试剧", "year": 2026})
+    check("追剧加入并生成", d["ok"] and d["data"]["following"]
+          and d["data"]["count"] >= 1, d)
+    st, d, _ = req("GET", base + "/api/pool/strm/follows")
+    check("追剧列表", d["ok"] and len(d["data"]) == 1, d)
+    st, d, _ = req("POST", base + "/api/pool/strm/check", {})
+    check("追剧检查无新集", d["ok"] and d["data"]["updates"] == [], d)
+    st, d, _ = req("POST", base + "/api/pool/strm/follow",
+                   {"action": "remove", "tmdb_id": 101})
+    check("取消追剧", d["ok"] and not d["data"]["following"], d)
     st, d, _ = req("GET", base + "/play/9001?t=wrong-token")
     check("STRM 错令牌 403", st == 403, (st, d))
     st, d, _ = req("GET", base + "/api/pool/diag")

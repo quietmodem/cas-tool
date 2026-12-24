@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.29.1"
+VERSION = "2.30.0"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1746,6 +1746,31 @@ def _ol_mkdir_p(path):
             pass
 
 
+def _pool_best_entries(body):
+    """全部季每集选一个最佳源,返回 [(season, episode, entry)]。"""
+    first = pool_series(body.get("tmdb_id"), body.get("media_type") or "", "")
+    seasons = first.get("seasons") or []
+    by_season = {}
+    if seasons:
+        for sn in seasons:
+            d = first if sn == first.get("season") else pool_series(
+                body.get("tmdb_id"), body.get("media_type") or "", sn)
+            by_season[sn] = d.get("entries") or []
+    else:
+        by_season[None] = first.get("entries") or []
+    out = []
+    for sn, entries in by_season.items():
+        best = {}
+        for e in entries:
+            key = (e.get("season"), e.get("episode"))
+            if key not in best or _strm_score(e) > _strm_score(best[key]):
+                best[key] = e
+        for (season, episode), e in sorted(
+                best.items(), key=lambda kv: (kv[0][0] or 0, kv[0][1] or 0)):
+            out.append((season, episode, e))
+    return out
+
+
 def pool_strm_generate(body, host):
     """为一部剧/电影生成 STRM 文件树,返回 {count, dir}。"""
     s = load_settings()
@@ -1762,25 +1787,9 @@ def pool_strm_generate(body, host):
     title = _strm_sanitize(body.get("title") or "")
     year = str(body.get("year") or "").strip()
     folder = title + (" (%s)" % year if year else "")
-    first = pool_series(body.get("tmdb_id"), body.get("media_type") or "", "")
-    seasons = first.get("seasons") or []
-    by_season = {}
-    if seasons:
-        for sn in seasons:
-            d = first if sn == first.get("season") else pool_series(
-                body.get("tmdb_id"), body.get("media_type") or "", sn)
-            by_season[sn] = d.get("entries") or []
-    else:
-        by_season[None] = first.get("entries") or []
     written = 0
-    for sn, entries in by_season.items():
-        best = {}
-        for e in entries:
-            key = (e.get("season"), e.get("episode"))
-            if key not in best or _strm_score(e) > _strm_score(best[key]):
-                best[key] = e
-        for (season, episode), e in sorted(best.items(),
-                                           key=lambda kv: (kv[0][0] or 0, kv[0][1] or 0)):
+    for season, episode, e in _pool_best_entries(body):
+        if True:
             if season is not None and episode is not None:
                 label = "S%02dE%02d" % (season, episode)
                 name = "%s.%s" % (title, label)
@@ -1865,6 +1874,97 @@ def strm_play_url(entry_id, token, name, rel_dir=""):
     if not info or not info.get("raw_url"):
         raise ValueError("还原后未取到播放直链,请稍后重试")
     return info["raw_url"]
+
+
+
+_STRM_FOLLOW_LOCK = threading.Lock()
+
+
+def _strm_follows_path():
+    return os.path.join(DATA_DIR, "strm_follows.json")
+
+
+def strm_follows_load():
+    try:
+        with open(_strm_follows_path(), encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, list) else []
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _strm_follows_save(items):
+    tmp = _strm_follows_path() + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(items, f, ensure_ascii=False)
+    os.replace(tmp, _strm_follows_path())
+
+
+def pool_strm_follow(body, host):
+    """追剧开关:加入时立即生成 STRM 并记录集数;取消时仅移除记录。"""
+    tmdb_id = str(body.get("tmdb_id") or "")
+    if not tmdb_id:
+        raise ValueError("缺少 tmdb_id")
+    with _STRM_FOLLOW_LOCK:
+        items = strm_follows_load()
+        if body.get("action") == "remove":
+            items = [x for x in items if str(x.get("tmdb_id")) != tmdb_id]
+            _strm_follows_save(items)
+            return {"following": False, "follows": items}
+        gen = pool_strm_generate(body, host)
+        item = {"tmdb_id": tmdb_id,
+                "media_type": body.get("media_type") or "",
+                "title": body.get("title") or "",
+                "year": body.get("year") or "",
+                "count": gen["count"],
+                "last_check": int(time.time()),
+                "last_new": int(time.time())}
+        items = [x for x in items if str(x.get("tmdb_id")) != tmdb_id]
+        items.append(item)
+        _strm_follows_save(items)
+        return {"following": True, "count": gen["count"], "dir": gen["dir"],
+                "follows": items}
+
+
+def strm_follow_check_once(host=""):
+    """检查一轮追剧:有新集则重新生成 STRM。返回更新列表。"""
+    s = load_settings()
+    if not (s.get("strm_dir") and s.get("strm_temp_dir")):
+        return []
+    with _STRM_FOLLOW_LOCK:
+        items = strm_follows_load()
+    updates = []
+    for item in items:
+        body = {"tmdb_id": item["tmdb_id"],
+                "media_type": item.get("media_type"),
+                "title": item.get("title"), "year": item.get("year")}
+        try:
+            count = len(_pool_best_entries(body))
+            if count > int(item.get("count") or 0):
+                gen = pool_strm_generate(body, host or "127.0.0.1:8099")
+                count = gen["count"]
+                updates.append({"title": item.get("title"),
+                                "old": int(item.get("count") or 0),
+                                "new": count})
+                item["last_new"] = int(time.time())
+        except Exception:  # noqa: BLE001  # 单部失败不影响其他,下轮再试
+            continue
+        item["count"] = count
+        item["last_check"] = int(time.time())
+        time.sleep(2)
+    with _STRM_FOLLOW_LOCK:
+        _strm_follows_save(items)
+    return updates
+
+
+def strm_follow_loop():
+    time.sleep(600)
+    while True:
+        try:
+            strm_follow_check_once()
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(86400)
 
 
 def cas_summary(cas_bytes):
@@ -2006,6 +2106,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.ok(pool_series((qs.get("tmdb_id") or [""])[0],
                                            (qs.get("media_type") or [""])[0],
                                            (qs.get("season") or [""])[0]))
+            if path == "/api/pool/strm/follows":
+                return self.ok(strm_follows_load())
             if path == "/api/pool/diag":
                 return self.ok(_POOL_DIAG)
             if path == "/api/list":
@@ -2081,6 +2183,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.ok(pool_start_device())
             if path == "/api/pool/token":
                 return self.ok(pool_poll_token(body.get("device_code")))
+            if path == "/api/pool/strm/follow":
+                return self.ok(pool_strm_follow(
+                    body, self.headers.get("Host") or "127.0.0.1:8099"))
+            if path == "/api/pool/strm/check":
+                return self.ok({"updates": strm_follow_check_once(
+                    self.headers.get("Host") or "")})
             if path == "/api/pool/strm":
                 return self.ok(pool_strm_generate(
                     body, self.headers.get("Host") or "127.0.0.1:8099"))
@@ -2750,6 +2858,10 @@ button:disabled{opacity:.35}
 <div class="row"><span class="mut" id="strmtokenstate"></span>
 <button class="small grey" onclick="regenStrmToken()">重新生成解析令牌</button></div>
 <div class="mut">共享池详情页点「生成 STRM」后,Infuse 挂载 OpenList 即可刮削播放;重新生成令牌后旧 STRM 失效,需重新生成。</div>
+<label class="mut">追剧列表(每天自动检查新集并更新 STRM)</label>
+<div id="strmfollows"></div>
+<div class="row"><button class="small grey" onclick="strmCheckNow()">立即检查更新</button>
+<span id="strmcheckmsg" class="msg"></span></div>
 <details><summary class="mut">诊断信息(接口结构,仅字段名)</summary>
 <div class="mut">连接或浏览后若显示异常,把下面内容复制发给维护者对齐字段;不含令牌与账号信息。</div>
 <textarea id="pooldiag" rows="6" readonly placeholder="暂无"></textarea>
@@ -3288,12 +3400,14 @@ async function poolOpenDetail(i, season){
     html+='<div class="row"><button class="green" onclick="poolIssueSelected()">⬆ 取用所选 CAS 到还原区</button>'
       +'<button onclick="openPoolSave()">另存所选 CAS 到网盘</button>'
       +'<button onclick="openPoolRestore()">还原所选到网盘目录</button>'
-      +'<button onclick="poolGenStrm()">生成 STRM</button></div>'
+      +'<button onclick="poolGenStrm()">生成 STRM</button>'
+      +'<button id="poolfollowbtn" onclick="poolToggleFollow()">追剧</button></div>'
       +'<div id="poolissuemsg" class="msg"></div>';
   }
   html+='</div>';
   $('pooldetail').innerHTML=html;
   $('pooldetail').scrollIntoView({behavior:'smooth'});
+  poolRefreshFollowBtn();
 }
 function poolClearFilter(){ $('poolfilter').value=''; applyPoolFilter(); }
 function applyPoolFilter(){
@@ -3371,6 +3485,53 @@ async function doPoolRestore(dir){
   }
   $('poolissuemsg').innerHTML='<span class=good>还原完成:成功 '+okN+' 份到 '+esc(dir)+'(CAS文件已保存至同目录)</span>'
     +(fails.length? '<br><span class=err>失败 '+fails.length+' 份:'+esc(fails.join('; '))+'</span>' : '');
+}
+async function poolRefreshFollowBtn(){
+  const b=$('poolfollowbtn'); if(!b) return;
+  const it=poolItems[poolDetailIdx]; if(!it) return;
+  const d=await api('/api/pool/strm/follows');
+  if(!d.ok) return;
+  const on=(d.data||[]).some(x=>String(x.tmdb_id)===String(it.tmdb_id));
+  b.textContent=on? '取消追剧' : '追剧';
+  b.dataset.on=on? '1':'';
+}
+async function poolToggleFollow(){
+  const it=poolItems[poolDetailIdx]; if(!it) return;
+  const b=$('poolfollowbtn');
+  const remove=b && b.dataset.on==='1';
+  $('poolissuemsg').innerHTML='<span class=mut>'+(remove? '取消追剧中…' : '加入追剧并生成 STRM 中…')+'</span>';
+  const d=await api('/api/pool/strm/follow', {action:remove? 'remove':'add',
+    tmdb_id:it.tmdb_id, media_type:it.media_type||'',
+    title:poolDetailTitle||it.title||'', year:it.year||''});
+  if(d.ok){
+    $('poolissuemsg').innerHTML='<span class=good>'+(remove? '已取消追剧'
+      : '已加入追剧,生成 '+d.data.count+' 个 STRM,每天自动检查新集')+'</span>';
+    poolRefreshFollowBtn(); loadStrmFollows();
+  } else $('poolissuemsg').innerHTML='<span class=err>'+esc(d.msg)+'</span>';
+}
+async function loadStrmFollows(){
+  const el=$('strmfollows'); if(!el) return;
+  const d=await api('/api/pool/strm/follows');
+  if(!d.ok){ el.innerHTML=''; return; }
+  const items=d.data||[];
+  el.innerHTML=items.length? items.map(x=>
+    '<div class="row"><span class="grow">'+esc(x.title)+' · '+x.count+' 集</span>'
+    +'<button class="small grey" onclick="strmUnfollow(\''+esc(String(x.tmdb_id))+'\')">取消追剧</button></div>'
+  ).join('') : '<div class=mut>暂无追剧,在共享池详情页点「追剧」加入</div>';
+}
+async function strmUnfollow(tmdbId){
+  await api('/api/pool/strm/follow', {action:'remove', tmdb_id:tmdbId});
+  loadStrmFollows(); poolRefreshFollowBtn();
+}
+async function strmCheckNow(){
+  $('strmcheckmsg').innerHTML='<span class=mut>检查中…</span>';
+  const d=await api('/api/pool/strm/check', {});
+  if(!d.ok){ $('strmcheckmsg').innerHTML='<span class=err>'+esc(d.msg)+'</span>'; return; }
+  const ups=d.data.updates||[];
+  $('strmcheckmsg').innerHTML='<span class=good>检查完成</span>'+(ups.length?
+    ups.map(u=>'<br>'+esc(u.title)+':'+u.old+' → '+u.new+' 集,STRM 已更新').join('')
+    : '<span class=mut>(无新集)</span>');
+  loadStrmFollows();
 }
 async function poolGenStrm(){
   const it=poolItems[poolDetailIdx]; if(!it) return;
@@ -3587,7 +3748,7 @@ async function loadSettings(){
   $('pooldiscbtn').style.display = SETTINGS.pool_authorized? '' : 'none';
   $('poolstate').textContent = SETTINGS.pool_authorized?
     ('已连接'+(SETTINGS.pool_account? ' · '+SETTINGS.pool_account : '')) : '未连接';
-  applyCloudVisibility(); status();
+  applyCloudVisibility(); status(); loadStrmFollows();
   $('tokstate').textContent = SETTINGS.openlist_token_set? '(已设置'+(SETTINGS.openlist_token_source? ' · 来自'+SETTINGS.openlist_token_source : '')+')' : '(未设置)';
   $('authstate').textContent = SETTINGS.cas139_auth_set? '(已设置'+(SETTINGS.cas139_auth_expiry? ' · 授权到期 '+SETTINGS.cas139_auth_expiry : '')+')' : '(未设置)';
   loadList();
@@ -4389,6 +4550,7 @@ setInterval(loadJobs, 2500);
 
 def main():
     threading.Thread(target=tg_poll_loop, daemon=True).start()
+    threading.Thread(target=strm_follow_loop, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     print("cas-web v%s 监听 :%d  数据目录 %s  口令保护:%s"
           % (VERSION, PORT, DATA_DIR, "开" if password_required() else "关"))
