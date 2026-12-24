@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.32.3"
+VERSION = "2.32.4"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1877,6 +1877,7 @@ def pool_strm_generate(body, host):
 
 _STRM_RECENT = []
 _STRM_NEW_RESTORES = []
+_STRM_ENTRY_HITS = {}
 _STRM_LOG = []
 _STRM_ENTRY_LOCKS = {}
 _STRM_ENTRY_LOCKS_GUARD = threading.Lock()
@@ -1918,7 +1919,12 @@ def strm_play_url(entry_id, token, name, rel_dir="", ua="", range_hdr=""):
     # 防刮削误触发:刮削探针是短时间内密集请求多个不同条目,真点播是单个条目。
     # 未还原条目先短暂等待观察是否出现密集请求,是探针则 503 不还原,
     # 单个请求则同一次请求内直接还原播放,无需二次点播。
-    if s.get("strm_antiprobe") != "0":
+    hits = _STRM_ENTRY_HITS.setdefault(str(entry_id), [])
+    hits.append(time.time())
+    del hits[:-20]
+    # 同一集被反复请求是真点播(探针每集只请求一两次),放行防刮削判定
+    repeat_play = len([t for t in hits if time.time() - t <= 300]) >= 3
+    if s.get("strm_antiprobe") != "0" and not repeat_play:
         cached = (_strm_cache_load().get(str(entry_id)) or {}).get("cas_b64")
         if not cached:
             # 刮削探针也可能串行逐集请求:近 10 分钟已新还原 2 集以上,
