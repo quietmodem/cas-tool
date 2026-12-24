@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.33.5"
+VERSION = "2.33.6"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1343,23 +1343,29 @@ def pool_poll_token(device_code):
     raise ValueError(_pool_err_text(status, raw))
 
 
+_POOL_TOKEN_LOCK = threading.Lock()
+
+
 def pool_access_token(force_refresh=False):
-    s = load_settings()
-    tok = (s.get("pool_access_token") or "").strip()
-    exp = s.get("pool_access_exp") or ""
-    fresh = tok and (not exp or int(exp) > int(time.time()) + 60)
-    if fresh and not force_refresh:
-        return tok
-    refresh = (s.get("pool_refresh_token") or "").strip()
-    if not refresh:
-        raise ValueError("共享池尚未授权,请先在设置页连接")
-    status, data, raw = _pool_token_request(
-        {"grant_type": "refresh_token", "refresh_token": refresh,
-         "device_id": _pool_device_id(s)})
-    if isinstance(data, dict) and data.get("access_token"):
-        _pool_store_tokens(data)
-        return str(data["access_token"])
-    raise ValueError("共享池授权已失效,请重新连接(%s)" % _pool_err_text(status, raw))
+    # 串行刷新:refresh token 可能轮换,并发刷新会互相作废
+    with _POOL_TOKEN_LOCK:
+        s = load_settings()
+        tok = (s.get("pool_access_token") or "").strip()
+        exp = s.get("pool_access_exp") or ""
+        fresh = tok and (not exp or int(exp) > int(time.time()) + 60)
+        if fresh and not force_refresh:
+            return tok
+        refresh = (s.get("pool_refresh_token") or "").strip()
+        if not refresh:
+            raise ValueError("共享池尚未授权,请先在设置页连接")
+        status, data, raw = _pool_token_request(
+            {"grant_type": "refresh_token", "refresh_token": refresh,
+             "device_id": _pool_device_id(s)})
+        if isinstance(data, dict) and data.get("access_token"):
+            _pool_store_tokens(data)
+            return str(data["access_token"])
+        raise ValueError("共享池授权已失效,请重新连接(%s)"
+                         % _pool_err_text(status, raw))
 
 
 def pool_request(method, path, query=None, json_body=None, diag_key=None):
