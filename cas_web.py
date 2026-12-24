@@ -39,7 +39,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.27.6"
+VERSION = "2.28.0"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -3073,7 +3073,9 @@ async function poolOpenDetail(i, season){
       '<div data-kw="'+esc(e.name+' '+(e.quality||''))+'"><label><input type="checkbox" class="poolchk" data-i="'+j+'" style="width:auto"> '
       +esc(e.name)+'</label> <span class=mut>'+poolFmtSize(e.size)+'</span></div>'
     ).join('')+'</div>';
-    html+='<div class="row"><button class="green" onclick="poolIssueSelected()">⬆ 取用所选 CAS 到还原区</button></div>'
+    html+='<div class="row"><button class="green" onclick="poolIssueSelected()">⬆ 取用所选 CAS 到还原区</button>'
+      +'<button onclick="openPoolSave()">另存所选 CAS 到网盘</button>'
+      +'<button onclick="openPoolRestore()">还原所选到网盘目录</button></div>'
       +'<div id="poolissuemsg" class="msg"></div>';
   }
   html+='</div>';
@@ -3090,7 +3092,7 @@ function poolCheckAll(v){
     c.checked=v;
   });
 }
-async function poolIssueSelected(){
+function poolSelected(){
   const ids=[], names={};
   document.querySelectorAll('.poolchk').forEach(c=>{
     if(!c.checked) return;
@@ -3100,6 +3102,65 @@ async function poolIssueSelected(){
       'S'+String(e.season).padStart(2,'0')+'E'+String(e.episode).padStart(2,'0') : '';
     names[e.entry_id]=[poolDetailTitle, label, e.quality||''].filter(Boolean).join('.');
   });
+  return {ids:ids, names:names};
+}
+function openPoolSave(){
+  if(!poolSelected().ids.length){ alert('请先勾选要另存的源'); return; }
+  if(!cloudOn('189')){ alert('天翼云盘未启用'); return; }
+  pickerTarget='poolsave';
+  seedPicker('189');
+}
+function openPoolRestore(){
+  if(!poolSelected().ids.length){ alert('请先勾选要还原的源'); return; }
+  if(!cloudOn('189')){ alert('天翼云盘未启用'); return; }
+  pickerTarget='poolrestore';
+  seedPicker('189');
+}
+async function poolIssueItems(){
+  const sel=poolSelected();
+  const d=await api('/api/pool/issue', {entry_ids:sel.ids, names:sel.names});
+  return d;
+}
+async function doPoolSave(dir){
+  $('poolissuemsg').innerHTML='<span class=mut>取用并另存中…</span>';
+  const d=await poolIssueItems();
+  if(!d.ok){ $('poolissuemsg').innerHTML='<span class=err>'+esc(d.msg)+'</span>'; return; }
+  rememberLastDir('189', dir);
+  let okN=0; const fails=(d.data.failures||[]).map(f=>f.msg);
+  for(const it of (d.data.items||[])){
+    const r=await api('/api/savecas', {cas_b64:it.b64, file_name:(it.info.name||it.name)+'.cas', cloud:'189', dir:dir});
+    if(r.ok) okN++; else fails.push((it.info.name||it.name)+':'+(r.msg||'失败'));
+  }
+  $('poolissuemsg').innerHTML='<span class=good>另存完成:成功 '+okN+' 份 CAS 到 '+esc(dir)+'</span>'
+    +(fails.length? '<br><span class=err>失败 '+fails.length+' 份:'+esc(fails.join('; '))+'</span>' : '');
+}
+async function doPoolRestore(dir){
+  $('poolissuemsg').innerHTML='<span class=mut>取用并还原中…</span>';
+  const d=await poolIssueItems();
+  if(!d.ok){ $('poolissuemsg').innerHTML='<span class=err>'+esc(d.msg)+'</span>'; return; }
+  rememberLastDir('189', dir);
+  const items=d.data.items||[];
+  let okN=0; const fails=(d.data.failures||[]).map(f=>f.msg);
+  for(let i=0;i<items.length;i++){
+    const it=items[i];
+    $('poolissuemsg').innerHTML='<span class=mut>还原中 '+(i+1)+' / '+items.length+':'+esc(it.info.name||it.name)+'</span>';
+    const r=await api('/api/restoreol', {cas_b64:it.b64, cas_name:it.name, target:dir});
+    if(!r.ok){ const why=await failReason189(it); fails.push((it.info.name||it.name)+':'+(why||r.msg)); continue; }
+    await sleepMs(1500);
+    const ex=await api('/api/exists', {path:dir, name:it.info.name});
+    if(ex.ok && ex.data.found){
+      await api('/api/sidecar', {dir:dir, video_name:it.info.name, cas_b64:it.b64});
+      okN++;
+    } else {
+      const why=await failReason189(it);
+      fails.push((it.info.name||it.name)+':'+(why||'文件不存在于云端,无法秒传'));
+    }
+  }
+  $('poolissuemsg').innerHTML='<span class=good>还原完成:成功 '+okN+' 份到 '+esc(dir)+'(CAS文件已保存至同目录)</span>'
+    +(fails.length? '<br><span class=err>失败 '+fails.length+' 份:'+esc(fails.join('; '))+'</span>' : '');
+}
+async function poolIssueSelected(){
+  const sel=poolSelected(), ids=sel.ids, names=sel.names;
   if(!ids.length){ alert('请先勾选要取用的源'); return; }
   $('poolissuemsg').innerHTML='<span class=mut>取用中…</span>';
   const d=await api('/api/pool/issue', {entry_ids:ids, names:names});
@@ -3339,6 +3400,8 @@ function casWarnFor(cloud){
     for(const it of pickedInbox()){ const c=itemCloud(it); if(c) s.add(c); }
   } else if(pickerTarget==='genbatch'){
     s=new Set(['both']);
+  } else if(pickerTarget==='poolsave'||pickerTarget==='poolrestore'){
+    s=new Set(['189']);
   } else s=checkedKinds();
   if(!s.size) return '';
   if(cloud==='139' && !s.has('139') && !s.has('both')) return '所选 cas 为天翼版,仅可还原到天翼云盘';
@@ -3442,14 +3505,14 @@ function togglePicker(targetId){
   p.style.display=show?'flex':'none';
 }
 function syncPickerTabs(){
-  const gated = pickerTarget==='target189'||pickerTarget==='scanpath'||pickerTarget==='inboxsave'||pickerTarget==='inboxbatch'||pickerTarget==='genbatch';
+  const gated = pickerTarget==='target189'||pickerTarget==='scanpath'||pickerTarget==='inboxsave'||pickerTarget==='inboxbatch'||pickerTarget==='genbatch'||pickerTarget==='poolsave'||pickerTarget==='poolrestore';
   $('ptab189').style.display = (gated && !cloudOn('189'))? 'none':'';
   $('ptab139').style.display = (gated && !cloudOn('139'))? 'none':'';
 }
 function showPickerCloud(c){
-  if((pickerTarget==='target189'||pickerTarget==='scanpath'||pickerTarget==='inboxsave'||pickerTarget==='inboxbatch'||pickerTarget==='genbatch') && !cloudOn(c)) c = c==='189'? '139':'189';
-  let w=(pickerTarget==='target189'||pickerTarget==='inboxsave'||pickerTarget==='inboxbatch')? casWarnFor(c) : '';
-  if(w && (pickerTarget==='target189'||pickerTarget==='inboxsave'||pickerTarget==='inboxbatch')){
+  if((pickerTarget==='target189'||pickerTarget==='scanpath'||pickerTarget==='inboxsave'||pickerTarget==='inboxbatch'||pickerTarget==='genbatch'||pickerTarget==='poolsave'||pickerTarget==='poolrestore') && !cloudOn(c)) c = c==='189'? '139':'189';
+  let w=(pickerTarget==='target189'||pickerTarget==='inboxsave'||pickerTarget==='inboxbatch'||pickerTarget==='poolsave'||pickerTarget==='poolrestore')? casWarnFor(c) : '';
+  if(w && (pickerTarget==='target189'||pickerTarget==='inboxsave'||pickerTarget==='inboxbatch'||pickerTarget==='poolsave'||pickerTarget==='poolrestore')){
     const other=c==='139'? '189':'139';
     if(!casWarnFor(other)){ alert('⚠ '+w); c=other; w=''; }
   }
@@ -3523,6 +3586,8 @@ function pickerPick(p){
   if(pickerTarget==='inboxsave'){ $('picker').style.display='none'; doInboxSave('189', p); return; }
   if(pickerTarget==='inboxbatch'){ $('picker').style.display='none'; doInboxBatchSave('189', p); return; }
   if(pickerTarget==='genbatch'){ $('picker').style.display='none'; doGenBatchSave('189', p); return; }
+  if(pickerTarget==='poolsave'){ $('picker').style.display='none'; doPoolSave(p); return; }
+  if(pickerTarget==='poolrestore'){ $('picker').style.display='none'; doPoolRestore(p); return; }
   if(pickerTarget.indexOf('append:')===0){
     const ta=$(pickerTarget.slice(7));
     const lines=ta.value.split('\n').map(s=>s.trim()).filter(Boolean);
