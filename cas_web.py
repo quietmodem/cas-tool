@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.32.5"
+VERSION = "2.33.0"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -627,7 +627,7 @@ def restore_189(cas_bytes, cas_name, target):
     return restore_openlist(cas_bytes, cas_name, target)
 
 
-def restore_openlist(cas_bytes, cas_name, target):
+def restore_openlist(cas_bytes, cas_name, target, precheck=True):
     """经 OpenList 种子秒传保存还原到任意挂载目录(天翼/移动都可):
     本工具不预判哈希够不够,把 cas 原样交给 OpenList,以它的预检结果为准。
     目标目录不填 = OpenList 根目录 / 。"""
@@ -640,11 +640,12 @@ def restore_openlist(cas_bytes, cas_name, target):
     }
     try:
         cap_note = ""
-        try:
-            cap = ol_post("/fs/seed/capabilities", payload)
-            cap_note = json.dumps(cap, ensure_ascii=False)[:300]
-        except RuntimeError as e:
-            cap_note = "预检未通过: %s" % e
+        if precheck:
+            try:
+                cap = ol_post("/fs/seed/capabilities", payload)
+                cap_note = json.dumps(cap, ensure_ascii=False)[:300]
+            except RuntimeError as e:
+                cap_note = "预检未通过: %s" % e
         ol_post("/fs/seed/rapid_upload", payload)
         return True, "✓ 已提交秒传保存到 %s(预检: %s)" % (target, cap_note)
     except RuntimeError as e:
@@ -1970,15 +1971,19 @@ def _strm_play_resolve(entry_id, name, rel_dir, temp, s):
         rel = "/".join(p for p in str(rel_dir or "").split("/")
                        if p and p not in (".", ".."))
         if strm_dir and rel and not hit.get("archived"):
-            try:
-                ol_put(strm_dir + "/" + rel + "/" + fname + ".cas",
-                       base64.b64decode(cas_b64))
-                cache[str(entry_id)] = dict(cache.get(str(entry_id)) or {},
-                                            cas_b64=cas_b64, name=fname,
-                                            archived=True)
-                _strm_cache_save(cache)
-            except Exception:  # noqa: BLE001
-                pass
+            def _archive():
+                try:
+                    ol_put(strm_dir + "/" + rel + "/" + fname + ".cas",
+                           base64.b64decode(cas_b64))
+                    with _STRM_CACHE_LOCK:
+                        c = _strm_cache_load()
+                        c[str(entry_id)] = dict(c.get(str(entry_id)) or {},
+                                                cas_b64=cas_b64, name=fname,
+                                                archived=True)
+                        _strm_cache_save(c)
+                except Exception:  # noqa: BLE001
+                    pass
+            threading.Thread(target=_archive, daemon=True).start()
     dest = temp + "/" + fname
 
     def _fetch():
@@ -2001,14 +2006,14 @@ def _strm_play_resolve(entry_id, name, rel_dir, temp, s):
             exists = False
         if not exists:
             ok, msg = restore_openlist(base64.b64decode(cas_b64),
-                                        fname + ".cas", temp)
+                                        fname + ".cas", temp, precheck=False)
             if not ok:
                 raise ValueError("还原失败: %s" % msg)
         deadline = time.time() + 30
         while time.time() < deadline and not url:
             url = _fetch()
             if not url:
-                time.sleep(0.5)
+                time.sleep(0.3)
     if not url:
         raise ValueError("还原后未取到播放直链,请稍后重试")
     _STRM_URL_CACHE[str(entry_id)] = (url, time.time())
@@ -2093,6 +2098,17 @@ def strm_follow_check_once(host=""):
         time.sleep(2)
     with _STRM_FOLLOW_LOCK:
         _strm_follows_save(items)
+    if updates:
+        token = (s.get("tg_bot_token") or "").strip()
+        allow = (s.get("tg_allow_id") or "").strip()
+        if token and allow:
+            for u in updates:
+                try:
+                    tg_send(token, allow,
+                            "追剧更新:《%s》%s → %s 集,STRM 已更新"
+                            % (u.get("title"), u.get("old"), u.get("new")))
+                except Exception:  # noqa: BLE001
+                    pass
     return updates
 
 
