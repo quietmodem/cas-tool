@@ -1511,12 +1511,22 @@ def main():
     check("STRM 文件路径与内容",
           any(p.endswith(".strm") and b"/play/" in b and b"t=" in b
               for p, b in strm_puts), strm_puts)
+    check("STRM 文件名带年份",
+          any("(2026).S" in p and p.endswith(".strm") for p, b in strm_puts),
+          strm_puts)
     play_url = [b.decode() for p, b in strm_puts if p.endswith(".strm")][0]
     play_path = play_url.split("8099", 1)[1]
     class _NoRedir(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, *a, **k):
             return None
     opener = urllib.request.build_opener(_NoRedir)
+    try:
+        opener.open(base + play_path, timeout=30)
+        play_status, play_loc = 200, ""
+    except urllib.error.HTTPError as e:
+        play_status, play_loc = e.code, e.headers.get("Location") or ""
+    check("STRM 防刮削首次请求 503 不还原", play_status == 503,
+          (play_status, play_loc))
     try:
         opener.open(base + play_path, timeout=30)
         play_status, play_loc = 200, ""
@@ -1540,6 +1550,8 @@ def main():
     st, d, _ = req("POST", base + "/api/pool/strm/follow",
                    {"action": "remove", "tmdb_id": 101})
     check("取消追剧", d["ok"] and not d["data"]["following"], d)
+    st, d, _ = req("POST", base + "/api/pool/strm/cleanup", {})
+    check("中转目录清理接口", d["ok"] and "removed" in d["data"], d)
     st, d, _ = req("GET", base + "/play/9001?t=wrong-token")
     check("STRM 错令牌 403", st == 403, (st, d))
     st, d, _ = req("GET", base + "/api/pool/diag")

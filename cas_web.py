@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.30.0"
+VERSION = "2.31.0"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -74,7 +74,8 @@ def ol_list(path, refresh=False):
     data = ol_post("/fs/list", {"path": path, "page": 1, "per_page": 0, "refresh": bool(refresh)})
     content = (data or {}).get("content") or []
     return [{"name": e.get("name", ""), "size": e.get("size", 0),
-             "is_dir": bool(e.get("is_dir")), "id": e.get("id", "")} for e in content]
+             "is_dir": bool(e.get("is_dir")), "id": e.get("id", ""),
+             "modified": e.get("modified") or ""} for e in content]
 
 
 def ol_get(path):
@@ -872,7 +873,8 @@ SETTINGS_KEYS = ("tianyi_home", "mobile_home", "openlist_url", "openlist_token",
                  "pool_refresh_token", "pool_access_exp", "pool_device_id",
                  "pool_device_name",
                  "pool_account",
-                 "strm_dir", "strm_temp_dir", "strm_base_url", "strm_token")
+                 "strm_dir", "strm_temp_dir", "strm_base_url", "strm_token",
+                 "strm_temp_keep_days", "strm_check_cron", "strm_antiprobe")
 PATH_KEYS = ("tianyi_paths", "mobile_paths")
 
 
@@ -1007,6 +1009,14 @@ def update_settings(body):
             cur[k] = v.rstrip("/") or ("/" if v else "")
     if "strm_base_url" in body:
         cur["strm_base_url"] = str(body.get("strm_base_url") or "").strip().rstrip("/")
+    if "strm_check_cron" in body and str(body.get("strm_check_cron") or "").strip():
+        _cron_validate(str(body["strm_check_cron"]).strip())
+    if "strm_temp_keep_days" in body and str(body.get("strm_temp_keep_days") or "").strip():
+        try:
+            if int(body["strm_temp_keep_days"]) < 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            raise ValueError("中转目录保留天数须为不小于 0 的整数")
     if body.get("strm_token_regen"):
         import secrets as _secrets
         cur["strm_token"] = _secrets.token_urlsafe(24)
@@ -1144,6 +1154,9 @@ def public_settings(s=None):
             "strm_temp_dir": s.get("strm_temp_dir") or "",
             "strm_base_url": s.get("strm_base_url") or "",
             "strm_token_set": bool(s.get("strm_token")),
+            "strm_temp_keep_days": s.get("strm_temp_keep_days") or "30",
+            "strm_check_cron": s.get("strm_check_cron") or "0 4 * * *",
+            "strm_antiprobe": s.get("strm_antiprobe") != "0",
             "tianyi_session_key_set": bool(s["tianyi_session_key"])}
 
 
@@ -1792,7 +1805,7 @@ def pool_strm_generate(body, host):
         if True:
             if season is not None and episode is not None:
                 label = "S%02dE%02d" % (season, episode)
-                name = "%s.%s" % (title, label)
+                name = "%s.%s" % (folder, label)
                 dest_dir = "%s/%s/Season %02d" % (strm_dir, folder, season)
             else:
                 name = folder
@@ -1811,6 +1824,13 @@ def pool_strm_generate(body, host):
     return {"count": written, "dir": strm_dir + "/" + folder}
 
 
+_STRM_PENDING = {}
+
+
+class _StrmProbe(Exception):
+    pass
+
+
 def strm_play_url(entry_id, token, name, rel_dir=""):
     """点播解析:校验令牌,取 CAS(缓存),还原到中转目录,返回直链。"""
     s = load_settings()
@@ -1825,6 +1845,15 @@ def strm_play_url(entry_id, token, name, rel_dir=""):
         hit = cache.get(str(entry_id)) or {}
         cas_b64 = hit.get("cas_b64") or ""
         fname = hit.get("name") or ""
+        # 防刮削误触发:Infuse 刮削会逐集请求 STRM 链接探媒体信息,
+        # 未还原条目首次请求只登记并返回 503,短时间内再次请求(真点播)才还原
+        if s.get("strm_antiprobe") != "0" and not cas_b64:
+            now = time.time()
+            first = _STRM_PENDING.get(str(entry_id), 0)
+            if now - first > 900:
+                _STRM_PENDING[str(entry_id)] = now
+                raise _StrmProbe()
+            _STRM_PENDING.pop(str(entry_id), None)
         if not cas_b64:
             d = pool_issue([entry_id], {str(entry_id): name} if name else {})
             items = d.get("items") or []
@@ -1957,14 +1986,95 @@ def strm_follow_check_once(host=""):
     return updates
 
 
+def _cron_field_match(field, value, lo, hi):
+    for part in field.split(","):
+        step = 1
+        if "/" in part:
+            part, s = part.split("/", 1)
+            step = int(s)
+            if step <= 0:
+                raise ValueError("cron 步长不合法")
+        if part == "*":
+            a, b = lo, hi
+        elif "-" in part:
+            a, b = (int(x) for x in part.split("-", 1))
+        else:
+            a = b = int(part)
+        if not (lo <= a <= b <= hi):
+            raise ValueError("cron 数值超出范围")
+        if a <= value <= b and (value - a) % step == 0:
+            return True
+    return False
+
+
+def _cron_validate(expr):
+    f = expr.split()
+    if len(f) != 5:
+        raise ValueError("cron 须为 5 段:分 时 日 月 周")
+    for field, lo, hi in zip(f, (0, 0, 1, 1, 0), (59, 23, 31, 12, 7)):
+        _cron_field_match(field, lo, lo, hi)
+    return f
+
+
+def _cron_match(expr, dt):
+    try:
+        f = _cron_validate(expr)
+    except Exception:  # noqa: BLE001
+        return False
+    dow = (dt.weekday() + 1) % 7
+    return (_cron_field_match(f[0], dt.minute, 0, 59)
+            and _cron_field_match(f[1], dt.hour, 0, 23)
+            and _cron_field_match(f[2], dt.day, 1, 31)
+            and _cron_field_match(f[3], dt.month, 1, 12)
+            and (_cron_field_match(f[4], dow, 0, 7)
+                 or (dow == 0 and _cron_field_match(f[4], 7, 0, 7))))
+
+
+def strm_temp_cleanup():
+    """删除中转目录中超过保留天数的文件,返回删除数量。"""
+    s = load_settings()
+    temp = (s.get("strm_temp_dir") or "").rstrip("/")
+    try:
+        keep = int(s.get("strm_temp_keep_days") or 30)
+    except (TypeError, ValueError):
+        keep = 30
+    if not temp or keep <= 0:
+        return 0
+    cutoff = time.time() - keep * 86400
+    names = []
+    for e in ol_list(temp):
+        if e.get("is_dir"):
+            continue
+        ts = 0
+        mod = str(e.get("modified") or "")
+        for fmt in ("%Y-%m-%dT%H:%M:%S.%f%z", "%Y-%m-%dT%H:%M:%S%z",
+                    "%Y-%m-%d %H:%M:%S"):
+            try:
+                ts = time.mktime(time.strptime(mod[:26], fmt))
+                break
+            except Exception:  # noqa: BLE001
+                continue
+        if ts and ts < cutoff:
+            names.append(e["name"])
+    if names:
+        ol_post("/fs/remove", {"dir": temp, "names": names})
+    return len(names)
+
+
 def strm_follow_loop():
-    time.sleep(600)
+    import datetime as _dt
+    last_run = ""
     while True:
         try:
-            strm_follow_check_once()
+            expr = (load_settings().get("strm_check_cron") or "0 4 * * *").strip()
+            stamp = time.strftime("%Y-%m-%d %H:%M")
+            if stamp != last_run and _cron_match(expr, _dt.datetime.now()):
+                last_run = stamp
+                strm_follow_check_once()
+                strm_temp_cleanup()
         except Exception:  # noqa: BLE001
             pass
-        time.sleep(86400)
+        time.sleep(30)
 
 
 def cas_summary(cas_bytes):
@@ -2079,6 +2189,8 @@ class Handler(BaseHTTPRequestHandler):
                 url = strm_play_url(entry_id, (qs.get("t") or [""])[0],
                                     (qs.get("name") or [""])[0],
                                     (qs.get("p") or [""])[0])
+            except _StrmProbe:
+                return self.fail("首次请求已登记,请再次点播", status=503)
             except PermissionError as e:
                 return self.fail(str(e), status=403)
             except Exception as e:  # noqa: BLE001
@@ -2186,6 +2298,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/pool/strm/follow":
                 return self.ok(pool_strm_follow(
                     body, self.headers.get("Host") or "127.0.0.1:8099"))
+            if path == "/api/pool/strm/cleanup":
+                return self.ok({"removed": strm_temp_cleanup()})
             if path == "/api/pool/strm/check":
                 return self.ok({"updates": strm_follow_check_once(
                     self.headers.get("Host") or "")})
@@ -2858,9 +2972,15 @@ button:disabled{opacity:.35}
 <div class="row"><span class="mut" id="strmtokenstate"></span>
 <button class="small grey" onclick="regenStrmToken()">重新生成解析令牌</button></div>
 <div class="mut">共享池详情页点「生成 STRM」后,Infuse 挂载 OpenList 即可刮削播放;重新生成令牌后旧 STRM 失效,需重新生成。</div>
-<label class="mut">追剧列表(每天自动检查新集并更新 STRM)</label>
+<label class="mut">自动检查时间(cron,分 时 日 月 周;同时清理中转目录)</label>
+<input id="cfgstrmcron" placeholder="0 4 * * *">
+<label class="mut">中转目录保留天数(超期自动删除,0 = 不清理)</label>
+<input id="cfgstrmkeep" type="number" min="0" placeholder="30">
+<label><input type="checkbox" id="cfgstrmantiprobe"> 防刮削误触发(未还原集首次请求不还原,再次点播才还原,避免刮削把整部剧还原)</label>
+<label class="mut">追剧列表(按上方 cron 自动检查新集并更新 STRM)</label>
 <div id="strmfollows"></div>
 <div class="row"><button class="small grey" onclick="strmCheckNow()">立即检查更新</button>
+<button class="small grey" onclick="strmCleanupNow()">立即清理中转目录</button>
 <span id="strmcheckmsg" class="msg"></span></div>
 <details><summary class="mut">诊断信息(接口结构,仅字段名)</summary>
 <div class="mut">连接或浏览后若显示异常,把下面内容复制发给维护者对齐字段;不含令牌与账号信息。</div>
@@ -3533,6 +3653,12 @@ async function strmCheckNow(){
     : '<span class=mut>(无新集)</span>');
   loadStrmFollows();
 }
+async function strmCleanupNow(){
+  $('strmcheckmsg').innerHTML='<span class=mut>清理中…</span>';
+  const d=await api('/api/pool/strm/cleanup', {});
+  $('strmcheckmsg').innerHTML=d.ok? '<span class=good>已删除 '+d.data.removed+' 个超期文件</span>'
+    : '<span class=err>'+esc(d.msg)+'</span>';
+}
 async function poolGenStrm(){
   const it=poolItems[poolDetailIdx]; if(!it) return;
   $('poolissuemsg').innerHTML='<span class=mut>生成 STRM 中…</span>';
@@ -3743,6 +3869,9 @@ async function loadSettings(){
   $('cfgstrmdir').value=SETTINGS.strm_dir||'';
   $('cfgstrmtemp').value=SETTINGS.strm_temp_dir||'';
   $('cfgstrmbase').value=SETTINGS.strm_base_url||'';
+  $('cfgstrmcron').value=SETTINGS.strm_check_cron||'0 4 * * *';
+  $('cfgstrmkeep').value=SETTINGS.strm_temp_keep_days||'30';
+  $('cfgstrmantiprobe').checked=!!SETTINGS.strm_antiprobe;
   $('strmtokenstate').textContent=SETTINGS.strm_token_set? '解析令牌已生成' : '解析令牌未生成(首次生成 STRM 时自动创建)';
   $('tabbtn-pool').style.display = SETTINGS.pool_authorized? '' : 'none';
   $('pooldiscbtn').style.display = SETTINGS.pool_authorized? '' : 'none';
@@ -3773,6 +3902,9 @@ async function saveSettings(){
     pool_device_name:$('cfgpooldev').value.trim(),
     strm_dir:$('cfgstrmdir').value.trim(), strm_temp_dir:$('cfgstrmtemp').value.trim(),
     strm_base_url:$('cfgstrmbase').value.trim(),
+    strm_check_cron:$('cfgstrmcron').value.trim(),
+    strm_temp_keep_days:$('cfgstrmkeep').value.trim(),
+    strm_antiprobe:$('cfgstrmantiprobe').checked? '1':'0',
     clear_cas139_pass:$('cfgpassclear').checked, clear_cas139_mail_cookies:$('cfgcookclear').checked};
   const d = await api('/api/settings', body);
   $('setmsg').innerHTML = d.ok? '<span class=good>已保存</span>' : '<span class=err>'+esc(d.msg)+'</span>';
