@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.35.0"
+VERSION = "2.35.1"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -2366,7 +2366,12 @@ def strm_prefetch_once():
         return 0, 0
     take = queue[:batch]
     names = {q["entry_id"]: q["name"] for q in take if q.get("name")}
-    d = pool_issue([q["entry_id"] for q in take], names)
+    ids = [int(q["entry_id"]) if str(q["entry_id"]).isdigit()
+           else q["entry_id"] for q in take]
+    d = pool_issue(ids, names)
+    if d.get("failures"):
+        _STRM_LOG.append({"ts": int(time.time()), "result": "prefetch_fail",
+                          "error": str(d["failures"])[:300]})
     by_id = {}
     for it in d.get("items") or []:
         by_id[str(it.get("entry_id"))] = it
