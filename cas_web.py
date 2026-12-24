@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.32.0"
+VERSION = "2.32.1"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1478,7 +1478,6 @@ def pool_catalog(page=1, limit=60, order="", media_type="", year="",
              "offset": (page - 1) * limit,
              "page_size": limit, "limit": limit}
     if order:
-        query["order"] = order
         query["sort"] = order
     if media_type:
         query["media_type"] = media_type
@@ -1502,16 +1501,30 @@ def pool_categories(media_type=""):
     query = {"media_type": media_type} if media_type else None
     data = pool_request("GET", "/api/v1/categories", query=query,
                         diag_key="categories")
-    items, _t, _h = _pool_list_and_total(data)
     out = []
+    if isinstance(data, dict) and isinstance(data.get("tree"), list):
+        counts = data.get("counts") or {}
+
+        def walk(nodes, depth):
+            for n in nodes or []:
+                if not isinstance(n, dict) or not n.get("code"):
+                    continue
+                out.append({"name": n["code"],
+                            "label": ("　" * depth) + str(n.get("label") or n["code"]),
+                            "count": counts.get(n["code"])})
+                walk(n.get("children"), depth + 1)
+        walk(data["tree"], 0)
+        return out
+    items, _t, _h = _pool_list_and_total(data)
     for x in items:
         if isinstance(x, str):
-            out.append({"name": x, "count": None})
+            out.append({"name": x, "label": x, "count": None})
         elif isinstance(x, dict):
-            name = (x.get("name") or x.get("label") or x.get("category")
-                    or x.get("value") or "")
+            name = (x.get("code") or x.get("name") or x.get("label")
+                    or x.get("category") or x.get("value") or "")
             if name:
                 out.append({"name": str(name),
+                            "label": str(x.get("label") or name),
                             "count": x.get("count") or x.get("total")})
     return out
 
@@ -2978,9 +2991,9 @@ button:disabled{opacity:.35}
 <button class="small grey" onclick="poolLoadCatalog(1,false)">浏览全部</button></div>
 <div class="row" id="poolfilter">
 <span class="mut">排序</span>
-<button class="small grey" data-order="recent_update" onclick="poolSetFilter('order','recent_update')">最近更新</button>
-<button class="small grey" data-order="recent_added" onclick="poolSetFilter('order','recent_added')">最新入库</button>
-<button class="small grey" data-order="gap_desc" onclick="poolSetFilter('order','gap_desc')">缺集最多</button>
+<button class="small grey" data-order="recent" onclick="poolSetFilter('order','recent')">最近更新</button>
+<button class="small grey" data-order="added" onclick="poolSetFilter('order','added')">最新入库</button>
+<button class="small grey" data-order="gaps" onclick="poolSetFilter('order','gaps')">缺集最多</button>
 <span class="mut">类型</span>
 <button class="small grey" data-type="" onclick="poolSetFilter('type','')">全部</button>
 <button class="small grey" data-type="tv" onclick="poolSetFilter('type','tv')">剧集</button>
@@ -3517,7 +3530,7 @@ function pushInboxToRestore(){
   window.scrollTo({top:0, behavior:'smooth'});
 }
 let poolLoaded=false, poolPage=1, poolHasMore=false, poolItems=[], poolEntries=[], poolPollTimer=null;
-let poolFilter={order:'recent_update', type:'', year:'', category:''};
+let poolFilter={order:'recent', type:'', year:'', category:''};
 function poolMarkFilter(){
   document.querySelectorAll('#poolfilter [data-order]').forEach(b=>
     b.className='small '+(b.dataset.order===poolFilter.order? 'green':'grey'));
@@ -3535,7 +3548,7 @@ async function poolLoadCategories(){
   const cur=poolFilter.category;
   sel.innerHTML='<option value="">全部</option>'+((d.ok? d.data:[])||[]).map(c=>
     '<option value="'+esc(c.name)+'"'+(c.name===cur? ' selected':'')+'>'
-    +esc(c.name)+(c.count!=null? ' ('+c.count+')':'')+'</option>').join('');
+    +esc(c.label||c.name)+(c.count!=null? ' ('+c.count+')':'')+'</option>').join('');
 }
 (function(){ const y=$('poolyear'); if(!y) return;
   const now=new Date().getFullYear();
