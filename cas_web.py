@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.31.1"
+VERSION = "2.31.2"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -2965,7 +2965,7 @@ button:disabled{opacity:.35}
 <input id="cfgtgid" placeholder="自己的 Telegram 用户 ID(数字)">
 <div class="mut">获取:在 Telegram 里给 @userinfobot 发任意消息,它会回复你的用户 ID。</div>
 </div>
-<div class="card"><h2>🗂️ 共享池</h2>
+<div class="card" id="poolcard" style="display:none"><h2>🗂️ 共享池</h2>
 <div class="mut">可选功能:接入第三方 CAS 共享源,浏览并取用 CAS。地址与客户端 ID 由使用者自行填写;未配置或未授权时不显示「共享池」选项卡。</div>
 <label class="mut">共享池地址</label>
 <input id="cfgpoolurl" placeholder="如 https://example.com">
@@ -3010,6 +3010,7 @@ button:disabled{opacity:.35}
 <button onclick="saveSettings()">保存设置</button>
 <div id="setmsg" class="msg"></div>
 <div class="mut">设置存群晖数据目录,所有设备共用;口令忘了可用 compose 的 WEB_PASSWORD 救急。</div>
+<div class="mut" style="text-align:right"><a href="#" onclick="revealPoolCard();return false" style="color:inherit">可选功能</a></div>
 </div>
 </div>
 </div>
@@ -3675,6 +3676,10 @@ async function strmCleanupNow(){
   $('strmcheckmsg').innerHTML=d.ok? '<span class=good>已删除 '+d.data.removed+' 个超期文件</span>'
     : '<span class=err>'+esc(d.msg)+'</span>';
 }
+function revealPoolCard(){
+  $('poolcard').style.display='';
+  $('poolcard').scrollIntoView({behavior:'smooth'});
+}
 async function poolGenStrm(){
   const it=poolItems[poolDetailIdx]; if(!it) return;
   $('poolissuemsg').innerHTML='<span class=mut>生成 STRM 中…</span>';
@@ -3890,6 +3895,8 @@ async function loadSettings(){
   $('cfgstrmantiprobe').checked=!!SETTINGS.strm_antiprobe;
   $('strmtokenstate').textContent=SETTINGS.strm_token_set? '解析令牌已生成' : '解析令牌未生成(首次生成 STRM 时自动创建)';
   $('tabbtn-pool').style.display = SETTINGS.pool_authorized? '' : 'none';
+  $('poolcard').style.display =
+    (SETTINGS.pool_base_url || SETTINGS.pool_authorized)? '' : 'none';
   $('pooldiscbtn').style.display = SETTINGS.pool_authorized? '' : 'none';
   $('poolstate').textContent = SETTINGS.pool_authorized?
     ('已连接'+(SETTINGS.pool_account? ' · '+SETTINGS.pool_account : '')) : '未连接';
