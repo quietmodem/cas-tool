@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.34.1"
+VERSION = "2.35.0"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -875,7 +875,8 @@ SETTINGS_KEYS = ("tianyi_home", "mobile_home", "openlist_url", "openlist_token",
                  "pool_device_name",
                  "pool_account",
                  "strm_dir", "strm_temp_dir", "strm_base_url", "strm_token",
-                 "strm_temp_keep_days", "strm_check_cron", "strm_antiprobe")
+                 "strm_temp_keep_days", "strm_check_cron", "strm_antiprobe",
+                 "strm_prefetch_batch", "strm_prefetch_interval")
 PATH_KEYS = ("tianyi_paths", "mobile_paths")
 
 
@@ -1024,6 +1025,17 @@ def update_settings(body):
             except (TypeError, ValueError):
                 raise ValueError("中转目录保留天数须为不小于 0 的整数")
         cur["strm_temp_keep_days"] = v
+    for _k, _label in (("strm_prefetch_batch", "预取每批集数"),
+                       ("strm_prefetch_interval", "预取间隔分钟")):
+        if _k in body:
+            v = str(body.get(_k) or "").strip()
+            if v:
+                try:
+                    if int(v) < 1:
+                        raise ValueError
+                except (TypeError, ValueError):
+                    raise ValueError("%s须为不小于 1 的整数" % _label)
+            cur[_k] = v
     if "strm_antiprobe" in body:
         cur["strm_antiprobe"] = "1" if str(body.get("strm_antiprobe")) == "1" else "0"
     if body.get("strm_token_regen"):
@@ -1164,6 +1176,8 @@ def public_settings(s=None):
             "strm_base_url": s.get("strm_base_url") or "",
             "strm_token_set": bool(s.get("strm_token")),
             "strm_temp_keep_days": s.get("strm_temp_keep_days") or "30",
+            "strm_prefetch_batch": s.get("strm_prefetch_batch") or "3",
+            "strm_prefetch_interval": s.get("strm_prefetch_interval") or "5",
             "strm_check_cron": s.get("strm_check_cron") or "0 4 * * *",
             "strm_antiprobe": s.get("strm_antiprobe") == "1",
             "tianyi_session_key_set": bool(s["tianyi_session_key"])}
@@ -1891,6 +1905,7 @@ def pool_strm_generate(body, host):
     year = str(body.get("year") or "").strip()
     folder = title + (" (%s)" % year if year else "")
     written = 0
+    prefetch_items = []
     is_movie = str(body.get("media_type") or "").lower() == "movie"
     entries = _pool_best_entries(body, multi=True)
     for season, episode, e in entries:
@@ -1913,8 +1928,25 @@ def pool_strm_generate(body, host):
             _ol_mkdir_p(dest_dir)
             ol_put(dest_dir + "/" + name + ".strm", url.encode("utf-8"))
             written += 1
+            prefetch_items.append({"entry_id": e["entry_id"], "name": name,
+                                   "rel_dir": rel_dir, "title": folder})
     if not written:
         raise ValueError("该条目暂无可生成 STRM 的源")
+    if is_movie:
+        # 电影直接领 CAS 归档,不依赖池子后续可用性
+        for it in prefetch_items:
+            try:
+                d = pool_issue([it["entry_id"]],
+                               {str(it["entry_id"]): it["name"]})
+                items = d.get("items") or []
+                if items:
+                    fname = items[0]["info"].get("name") or items[0]["name"]
+                    _strm_archive_cas(it["entry_id"], it["name"],
+                                      it["rel_dir"], items[0]["b64"], fname)
+            except Exception:  # noqa: BLE001
+                strm_prefetch_enqueue([it])
+    else:
+        strm_prefetch_enqueue(prefetch_items)
     return {"count": written, "dir": strm_dir + "/" + folder}
 
 
@@ -1973,6 +2005,30 @@ def _strm_play_resolve(entry_id, name, rel_dir, temp, s):
         hit = cache.get(str(entry_id)) or {}
         cas_b64 = hit.get("cas_b64") or ""
         fname = hit.get("name") or ""
+        if not cas_b64 and name:
+            # 本地优先:STRM 同目录已归档 CAS 则直接用,不请求共享池
+            try:
+                _sd = (s.get("strm_dir") or "").rstrip("/")
+                _rel = "/".join(p for p in str(rel_dir or "").split("/")
+                                if p and p not in (".", ".."))
+                if _sd and _rel:
+                    for _e in ol_list(_sd + "/" + _rel):
+                        _n = _e.get("name") or ""
+                        if _n.startswith(name + ".") and _n.endswith(".cas"):
+                            _info = ol_get(_sd + "/" + _rel + "/" + _n)
+                            _raw = (_info or {}).get("raw_url")
+                            if _raw:
+                                with urllib.request.urlopen(_raw, timeout=30) as _r:
+                                    _data = _r.read()
+                                cas_b64 = base64.b64encode(_data).decode()
+                                fname = _n[:-4]
+                                cache[str(entry_id)] = {
+                                    "cas_b64": cas_b64, "name": fname,
+                                    "ts": int(time.time()), "archived": True}
+                                _strm_cache_save(cache)
+                            break
+            except Exception:  # noqa: BLE001
+                cas_b64 = ""
         if not cas_b64:
             d = pool_issue([entry_id], {str(entry_id): name} if name else {})
             items = d.get("items") or []
@@ -2234,6 +2290,134 @@ def strm_temp_clear_all():
         ol_post("/fs/remove", {"dir": temp, "names": names})
     _STRM_URL_CACHE.clear()
     return len(names)
+
+
+_STRM_PREFETCH_LOCK = threading.Lock()
+_STRM_PREFETCH_LAST = [0]
+
+
+def _strm_prefetch_path():
+    return os.path.join(DATA_DIR, "strm_prefetch.json")
+
+
+def _strm_prefetch_load():
+    try:
+        with open(_strm_prefetch_path(), encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, list) else []
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _strm_prefetch_save(items):
+    os.makedirs(DATA_DIR, exist_ok=True)
+    with open(_strm_prefetch_path(), "w", encoding="utf-8") as f:
+        json.dump(items, f, ensure_ascii=False)
+
+
+def strm_prefetch_enqueue(items):
+    """items: [{entry_id, name, rel_dir, title}],已缓存/已在队列的跳过。"""
+    with _STRM_PREFETCH_LOCK:
+        queue = _strm_prefetch_load()
+        queued = {str(q.get("entry_id")) for q in queue}
+        cache = _strm_cache_load()
+        added = 0
+        for it in items:
+            eid = str(it["entry_id"])
+            if eid in queued:
+                continue
+            hit = cache.get(eid) or {}
+            if hit.get("cas_b64") and hit.get("archived"):
+                continue
+            queue.append({"entry_id": eid, "name": it.get("name") or "",
+                          "rel_dir": it.get("rel_dir") or "",
+                          "title": it.get("title") or ""})
+            queued.add(eid)
+            added += 1
+        _strm_prefetch_save(queue)
+        return added
+
+
+def _strm_archive_cas(entry_id, name, rel_dir, cas_b64, fname):
+    s = load_settings()
+    strm_dir = (s.get("strm_dir") or "").rstrip("/")
+    rel = "/".join(p for p in str(rel_dir or "").split("/")
+                   if p and p not in (".", ".."))
+    if strm_dir and rel:
+        ol_put(strm_dir + "/" + rel + "/" + fname + ".cas",
+               base64.b64decode(cas_b64))
+    with _STRM_CACHE_LOCK:
+        c = _strm_cache_load()
+        c[str(entry_id)] = {"cas_b64": cas_b64, "name": fname,
+                            "ts": int(time.time()), "archived": True}
+        _strm_cache_save(c)
+
+
+def strm_prefetch_once():
+    """领一批预取 CAS 并归档,返回 (领到数, 剩余数)。"""
+    s = load_settings()
+    try:
+        batch = max(1, int(s.get("strm_prefetch_batch") or 3))
+    except (TypeError, ValueError):
+        batch = 3
+    with _STRM_PREFETCH_LOCK:
+        queue = _strm_prefetch_load()
+    if not queue:
+        return 0, 0
+    take = queue[:batch]
+    names = {q["entry_id"]: q["name"] for q in take if q.get("name")}
+    d = pool_issue([q["entry_id"] for q in take], names)
+    by_id = {}
+    for it in d.get("items") or []:
+        by_id[str(it.get("entry_id"))] = it
+    done_ids = set()
+    for q in take:
+        it = by_id.get(q["entry_id"])
+        if not it:
+            continue
+        fname = it["info"].get("name") or it["name"]
+        _strm_archive_cas(q["entry_id"], q["name"], q["rel_dir"],
+                          it["b64"], fname)
+        done_ids.add(q["entry_id"])
+    with _STRM_PREFETCH_LOCK:
+        queue = [q for q in _strm_prefetch_load()
+                 if q["entry_id"] not in done_ids]
+        _strm_prefetch_save(queue)
+    return len(done_ids), len(queue)
+
+
+def strm_prefetch_loop():
+    notified = False
+    while True:
+        try:
+            s = load_settings()
+            try:
+                interval = max(1, int(s.get("strm_prefetch_interval") or 5))
+            except (TypeError, ValueError):
+                interval = 5
+            queue = _strm_prefetch_load()
+            if queue and time.time() - _STRM_PREFETCH_LAST[0] >= interval * 60:
+                _STRM_PREFETCH_LAST[0] = time.time()
+                got, remain = strm_prefetch_once()
+                notified = False
+                if remain == 0 and got:
+                    token = (s.get("tg_bot_token") or "").strip()
+                    allow = (s.get("tg_allow_id") or "").strip()
+                    if token and allow:
+                        tg_send(token, allow, "STRM 预取完成:CAS 已全部归档")
+        except Exception as e:  # noqa: BLE001
+            if not notified:
+                notified = True
+                try:
+                    s = load_settings()
+                    token = (s.get("tg_bot_token") or "").strip()
+                    allow = (s.get("tg_allow_id") or "").strip()
+                    if token and allow:
+                        tg_send(token, allow,
+                                "STRM 预取暂停:%s(恢复后自动继续)" % e)
+                except Exception:  # noqa: BLE001
+                    pass
+        time.sleep(20)
 
 
 def strm_follow_loop():
@@ -3204,6 +3388,10 @@ button:disabled{opacity:.35}
 <input id="cfgstrmcron" placeholder="0 4 * * *">
 <label class="mut">中转目录保留天数(超期自动删除,0 = 不清理)</label>
 <input id="cfgstrmkeep" type="number" min="0" placeholder="30">
+<label class="mut">CAS 预取(剧集生成 STRM 后后台慢慢领 CAS 归档,防共享池失效)</label>
+<div class="row"><span class="mut">每批</span><input id="cfgstrmpfbatch" type="number" min="1" placeholder="3" style="width:70px">
+<span class="mut">集,间隔</span><input id="cfgstrmpfinterval" type="number" min="1" placeholder="5" style="width:70px">
+<span class="mut">分钟</span></div>
 <label class="mut">追剧列表(按上方 cron 自动检查新集并更新 STRM)</label>
 <div id="strmfollows"></div>
 <div class="row"><button class="small grey" onclick="strmCheckNow()">立即检查更新</button>
@@ -4139,6 +4327,8 @@ async function loadSettings(){
   $('cfgstrmbase').value=SETTINGS.strm_base_url||'';
   $('cfgstrmcron').value=SETTINGS.strm_check_cron||'0 4 * * *';
   $('cfgstrmkeep').value=SETTINGS.strm_temp_keep_days||'30';
+  $('cfgstrmpfbatch').value=SETTINGS.strm_prefetch_batch||'3';
+  $('cfgstrmpfinterval').value=SETTINGS.strm_prefetch_interval||'5';
   $('strmtokenstate').textContent=SETTINGS.strm_token_set? '解析令牌已生成' : '解析令牌未生成(首次生成 STRM 时自动创建)';
   $('tabbtn-pool').style.display = SETTINGS.pool_authorized? '' : 'none';
   $('poolcard').style.display =
@@ -4173,6 +4363,8 @@ async function saveSettings(){
     strm_base_url:$('cfgstrmbase').value.trim(),
     strm_check_cron:$('cfgstrmcron').value.trim(),
     strm_temp_keep_days:$('cfgstrmkeep').value.trim(),
+    strm_prefetch_batch:$('cfgstrmpfbatch').value.trim(),
+    strm_prefetch_interval:$('cfgstrmpfinterval').value.trim(),
     clear_cas139_pass:$('cfgpassclear').checked, clear_cas139_mail_cookies:$('cfgcookclear').checked};
   const d = await api('/api/settings', body);
   $('setmsg').innerHTML = d.ok? '<span class=good>已保存</span>' : '<span class=err>'+esc(d.msg)+'</span>';
@@ -4951,6 +5143,7 @@ setInterval(loadJobs, 2500);
 def main():
     threading.Thread(target=tg_poll_loop, daemon=True).start()
     threading.Thread(target=strm_follow_loop, daemon=True).start()
+    threading.Thread(target=strm_prefetch_loop, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     print("cas-web v%s 监听 :%d  数据目录 %s  口令保护:%s"
           % (VERSION, PORT, DATA_DIR, "开" if password_required() else "关"))
