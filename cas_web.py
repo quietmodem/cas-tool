@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.32.2"
+VERSION = "2.32.3"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1479,13 +1479,12 @@ def pool_catalog(page=1, limit=60, order="", media_type="", year="",
              "page_size": limit, "limit": limit}
     if order:
         query["sort"] = order
-    if media_type:
-        query["media_type"] = media_type
-        query["type"] = media_type
     if year:
         query["year"] = year
-    if category:
-        query["category"] = category
+    # 类型切换走分类根节点(tv/movie),子分类优先
+    eff_category = category or media_type
+    if eff_category:
+        query["category"] = eff_category
     data = pool_request("GET", "/api/v1/catalog", query=query,
                         diag_key="catalog")
     items, total, has_more = _pool_list_and_total(data)
