@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.32.4"
+VERSION = "2.32.5"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1164,7 +1164,7 @@ def public_settings(s=None):
             "strm_token_set": bool(s.get("strm_token")),
             "strm_temp_keep_days": s.get("strm_temp_keep_days") or "30",
             "strm_check_cron": s.get("strm_check_cron") or "0 4 * * *",
-            "strm_antiprobe": s.get("strm_antiprobe") != "0",
+            "strm_antiprobe": s.get("strm_antiprobe") == "1",
             "tianyi_session_key_set": bool(s["tianyi_session_key"])}
 
 
@@ -1924,7 +1924,7 @@ def strm_play_url(entry_id, token, name, rel_dir="", ua="", range_hdr=""):
     del hits[:-20]
     # 同一集被反复请求是真点播(探针每集只请求一两次),放行防刮削判定
     repeat_play = len([t for t in hits if time.time() - t <= 300]) >= 3
-    if s.get("strm_antiprobe") != "0" and not repeat_play:
+    if s.get("strm_antiprobe") == "1" and not repeat_play:
         cached = (_strm_cache_load().get(str(entry_id)) or {}).get("cas_b64")
         if not cached:
             # 刮削探针也可能串行逐集请求:近 10 分钟已新还原 2 集以上,
