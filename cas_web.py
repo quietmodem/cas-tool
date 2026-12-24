@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.32.1"
+VERSION = "2.32.2"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1877,6 +1877,7 @@ def pool_strm_generate(body, host):
 
 
 _STRM_RECENT = []
+_STRM_NEW_RESTORES = []
 _STRM_LOG = []
 _STRM_ENTRY_LOCKS = {}
 _STRM_ENTRY_LOCKS_GUARD = threading.Lock()
@@ -1921,11 +1922,19 @@ def strm_play_url(entry_id, token, name, rel_dir="", ua="", range_hdr=""):
     if s.get("strm_antiprobe") != "0":
         cached = (_strm_cache_load().get(str(entry_id)) or {}).get("cas_b64")
         if not cached:
+            # 刮削探针也可能串行逐集请求:近 10 分钟已新还原 2 集以上,
+            # 后续新集判定为探针跳过(已还原集不受影响,真点播稍后再试)
+            now = time.time()
+            recent_new = [t for t in _STRM_NEW_RESTORES if now - t <= 600]
+            if len(recent_new) >= 2:
+                raise _StrmProbe()
             if _strm_burst(entry_id) >= 3:
                 raise _StrmProbe()
             time.sleep(3)
             if _strm_burst(entry_id) >= 3:
                 raise _StrmProbe()
+            _STRM_NEW_RESTORES.append(time.time())
+            del _STRM_NEW_RESTORES[:-50]
     with _strm_entry_lock(entry_id):
         return _strm_play_resolve(entry_id, name, rel_dir, temp, s)
 
