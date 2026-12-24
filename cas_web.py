@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.33.1"
+VERSION = "2.33.2"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -2287,6 +2287,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_bytes("ok", "text/plain")
         if path.startswith("/play/"):
             entry_id = urllib.parse.unquote(path[len("/play/"):])
+            t0 = time.time()
             try:
                 url = strm_play_url(entry_id, (qs.get("t") or [""])[0],
                                     (qs.get("name") or [""])[0],
@@ -2294,9 +2295,19 @@ class Handler(BaseHTTPRequestHandler):
                                     self.headers.get("User-Agent") or "",
                                     self.headers.get("Range") or "")
             except PermissionError as e:
+                _STRM_LOG.append({"ts": int(time.time()), "entry_id": entry_id,
+                                  "result": "403", "ms": int((time.time() - t0) * 1000),
+                                  "error": str(e)})
                 return self.fail(str(e), status=403)
             except Exception as e:  # noqa: BLE001
+                _STRM_LOG.append({"ts": int(time.time()), "entry_id": entry_id,
+                                  "result": "502", "ms": int((time.time() - t0) * 1000),
+                                  "error": str(e)})
                 return self.fail(str(e), status=502)
+            _STRM_LOG.append({"ts": int(time.time()), "entry_id": entry_id,
+                              "result": "302",
+                              "ms": int((time.time() - t0) * 1000)})
+            del _STRM_LOG[:-50]
             return self.send_bytes("", status=302, extra={"Location": url})
         if path == "/":
             if password_required() and not session_ok(self):
