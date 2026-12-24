@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.35.1"
+VERSION = "2.36.0"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -2315,6 +2315,91 @@ def _strm_prefetch_save(items):
         json.dump(items, f, ensure_ascii=False)
 
 
+def scan_strm_generate(items, host):
+    """自有 CAS 生成 STRM:剧名/年份/季从来源路径解析,集号/分辨率从
+    CAS 内部文件名解析;CAS 归档到 STRM 同目录,点播不依赖共享池。"""
+    import hashlib as _hl
+    s = load_settings()
+    strm_dir = (s.get("strm_dir") or "").rstrip("/")
+    if not strm_dir:
+        raise ValueError("尚未配置 STRM 目录,请先在设置页填写")
+    if not (s.get("strm_temp_dir") or ""):
+        raise ValueError("尚未配置 STRM 中转目录(天翼),请先在设置页填写")
+    if not s.get("strm_token"):
+        import secrets as _secrets
+        s["strm_token"] = _secrets.token_urlsafe(24)
+        store_settings(s)
+    base = (s.get("strm_base_url") or "").rstrip("/") or ("http://" + host)
+    written = 0
+    for it in items or []:
+        b64 = it.get("b64") or ""
+        if not b64:
+            continue
+        info_name = str((it.get("info") or {}).get("name") or it.get("name") or "")
+        src_path = str(it.get("src") or "")
+        segs = [p for p in src_path.split("/") if p]
+        dirs = segs[:-1]
+        season = None
+        title_folder = ""
+        for i, seg in enumerate(dirs):
+            m = re.match(r"(?i)season\s*(\d+)$", seg) or re.match(r"(?i)s(\d+)$", seg)
+            if m:
+                season = int(m.group(1))
+                if i > 0:
+                    title_folder = dirs[i - 1]
+                break
+        if not title_folder and dirs:
+            title_folder = dirs[-1]
+        m = re.search(r"(?i)S(\d{1,2})E(\d{1,3})", info_name)
+        episode = None
+        if m:
+            if season is None:
+                season = int(m.group(1))
+            episode = int(m.group(2))
+        else:
+            m = re.search(r"第\s*(\d{1,3})\s*集", info_name)
+            if m:
+                episode = int(m.group(1))
+                if season is None:
+                    season = 1
+        # 剧名/年份:优先路径文件夹,其次 CAS 内部文件名
+        folder = _strm_sanitize(title_folder)
+        if not re.search(r"\(\d{4}\)", folder):
+            ym = re.search(r"(19|20)\d{2}", info_name)
+            base_title = re.split(r"(?i)S\d{1,2}E\d{1,3}", info_name)[0]
+            base_title = re.sub(r"[._]+", " ", base_title).strip(" -")
+            if not folder or folder.lower() in ("season",):
+                folder = _strm_sanitize(base_title)
+            if ym and folder and not re.search(r"\d{4}", folder):
+                folder = "%s (%s)" % (folder, ym.group(0))
+        if not folder:
+            folder = "未命名"
+        vm = re.search(r"(4320|2160|1440|1080|720|480)p", info_name, re.I)
+        variant = (vm.group(1) + "p") if vm else ""
+        # 同集多分辨率才带后缀:先按无后缀命名,冲突时由同名覆盖风险提示
+        if season is not None and episode is not None:
+            name = "%s.S%02dE%02d" % (folder, season, episode)
+            dest_dir = "%s/%s/Season %02d" % (strm_dir, folder, season)
+        else:
+            name = folder
+            dest_dir = "%s/%s" % (strm_dir, folder)
+        if variant:
+            name = name + "." + variant
+        rel_dir = dest_dir[len(strm_dir):].lstrip("/")
+        entry_id = "local-" + _hl.sha1(b64.encode()).hexdigest()[:16]
+        url = "%s/play/%s?t=%s&name=%s&p=%s" % (
+            base, entry_id, urllib.parse.quote(s["strm_token"]),
+            urllib.parse.quote(name), urllib.parse.quote(rel_dir))
+        _ol_mkdir_p(dest_dir)
+        ol_put(dest_dir + "/" + name + ".strm", url.encode("utf-8"))
+        ext = os.path.splitext(info_name)[1] or ".mkv"
+        _strm_archive_cas(entry_id, name, rel_dir, b64, name + ext)
+        written += 1
+    if not written:
+        raise ValueError("未选择可生成 STRM 的 CAS")
+    return {"count": written}
+
+
 def strm_prefetch_enqueue(items):
     """items: [{entry_id, name, rel_dir, title}],已缓存/已在队列的跳过。"""
     with _STRM_PREFETCH_LOCK:
@@ -2704,6 +2789,10 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/pool/strm":
                 return self.ok(pool_strm_generate(
                     body, self.headers.get("Host") or "127.0.0.1:8099"))
+            if path == "/api/scan/strm":
+                return self.ok(scan_strm_generate(
+                    body.get("items") or [],
+                    self.headers.get("Host") or "127.0.0.1:8099"))
             if path == "/api/pool/issue":
                 return self.ok(pool_issue(body.get("entry_ids") or [],
                                           body.get("names") or {}))
@@ -3254,6 +3343,7 @@ button:disabled{opacity:.35}
 <span class="mut">「全选可还原」仅选择可还原条目</span></div>
 <div class="row"><button class="green" onclick="pushScanToRestore()">⬆ 推送到还原区</button>
 <button onclick="restoreScanInPlace()">原目录还原</button>
+<button onclick="scanGenStrm()">生成 STRM</button>
 <button class="grey" onclick="downloadScanZip()">⬇ 打包下载所选</button></div>
 <div id="scanrestoremsg" class="msg"></div>
 </div>
@@ -3645,6 +3735,15 @@ function pushScanToRestore(){
     +(added<picked.length? '(另有 '+(picked.length-added)+' 份已在还原区,跳过)':'');
   switchTab('restore');
   window.scrollTo({top:0, behavior:'smooth'});
+}
+async function scanGenStrm(){
+  const picked=[];
+  scanItems.forEach((it,i)=>{ const c=document.querySelector('.scanchk[data-i="'+i+'"]'); if(c && c.checked) picked.push({b64:it.b64, src:it.src, name:it.name, info:it.info}); });
+  if(!picked.length){ alert('请先在扫描列表中勾选 cas'); return; }
+  $('scanrestoremsg').innerHTML='<span class=mut>生成 STRM 中…</span>';
+  const d=await api('/api/scan/strm', {items:picked});
+  $('scanrestoremsg').innerHTML=d.ok? '<span class=good>已生成 '+d.data.count+' 个 STRM,CAS 已归档到同目录</span>'
+    : '<span class=err>生成 STRM 失败:'+esc(d.msg)+'</span>';
 }
 let scanRestoring=false;
 async function refreshScanState(it, cache){
