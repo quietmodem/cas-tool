@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.33.2"
+VERSION = "2.33.3"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -2163,6 +2163,19 @@ def strm_temp_cleanup():
     return len(names)
 
 
+def strm_temp_clear_all():
+    """清空中转目录全部文件,返回删除数量。"""
+    s = load_settings()
+    temp = (s.get("strm_temp_dir") or "").rstrip("/")
+    if not temp:
+        return 0
+    names = [e["name"] for e in ol_list(temp) if not e.get("is_dir")]
+    if names:
+        ol_post("/fs/remove", {"dir": temp, "names": names})
+    _STRM_URL_CACHE.clear()
+    return len(names)
+
+
 def strm_follow_loop():
     import datetime as _dt
     last_run = ""
@@ -2420,6 +2433,8 @@ class Handler(BaseHTTPRequestHandler):
                     body, self.headers.get("Host") or "127.0.0.1:8099"))
             if path == "/api/pool/strm/cleanup":
                 return self.ok({"removed": strm_temp_cleanup()})
+            if path == "/api/pool/strm/clear":
+                return self.ok({"removed": strm_temp_clear_all()})
             if path == "/api/pool/strm/check":
                 return self.ok({"updates": strm_follow_check_once(
                     self.headers.get("Host") or "")})
@@ -3118,7 +3133,8 @@ button:disabled{opacity:.35}
 <label class="mut">追剧列表(按上方 cron 自动检查新集并更新 STRM)</label>
 <div id="strmfollows"></div>
 <div class="row"><button class="small grey" onclick="strmCheckNow()">立即检查更新</button>
-<button class="small grey" onclick="strmCleanupNow()">立即清理中转目录</button>
+<button class="small grey" onclick="strmCleanupNow()">清理超期文件</button>
+<button class="small grey" onclick="strmClearNow()">清空中转目录</button>
 <span id="strmcheckmsg" class="msg"></span></div>
 <details><summary class="mut">诊断信息(接口结构,仅字段名)</summary>
 <div class="mut">连接或浏览后若显示异常,把下面内容复制发给维护者对齐字段;不含令牌与账号信息。</div>
@@ -3829,6 +3845,13 @@ async function strmCleanupNow(){
 function revealPoolCard(){
   $('poolcard').style.display='';
   $('poolcard').scrollIntoView({behavior:'smooth'});
+}
+async function strmClearNow(){
+  if(!await askConfirm('清空中转目录全部文件?已还原的集下次播放会重新还原并消耗配额。')) return;
+  $('strmcheckmsg').innerHTML='<span class=mut>清空中…</span>';
+  const d=await api('/api/pool/strm/clear', {});
+  $('strmcheckmsg').innerHTML=d.ok? '<span class=good>已删除 '+d.data.removed+' 个文件</span>'
+    : '<span class=err>'+esc(d.msg)+'</span>';
 }
 async function poolGenStrm(){
   const it=poolItems[poolDetailIdx]; if(!it) return;
