@@ -27,6 +27,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import zipfile
 import threading
 import time
@@ -39,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.28.0"
+VERSION = "2.29.0"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -870,7 +871,8 @@ SETTINGS_KEYS = ("tianyi_home", "mobile_home", "openlist_url", "openlist_token",
                  "pool_base_url", "pool_client_id", "pool_access_token",
                  "pool_refresh_token", "pool_access_exp", "pool_device_id",
                  "pool_device_name",
-                 "pool_account")
+                 "pool_account",
+                 "strm_dir", "strm_temp_dir", "strm_base_url", "strm_token")
 PATH_KEYS = ("tianyi_paths", "mobile_paths")
 
 
@@ -997,6 +999,17 @@ def update_settings(body):
             pool_changed = True
     if "pool_device_name" in body:
         cur["pool_device_name"] = str(body.get("pool_device_name") or "").strip()
+    for k in ("strm_dir", "strm_temp_dir"):
+        if k in body:
+            v = str(body.get(k) or "").strip()
+            if v and not v.startswith("/"):
+                raise ValueError("STRM 目录要以 / 开头(OpenList 里的完整路径),或留空")
+            cur[k] = v.rstrip("/") or ("/" if v else "")
+    if "strm_base_url" in body:
+        cur["strm_base_url"] = str(body.get("strm_base_url") or "").strip().rstrip("/")
+    if body.get("strm_token_regen"):
+        import secrets as _secrets
+        cur["strm_token"] = _secrets.token_urlsafe(24)
     if "pool_client_id" in body:
         v = str(body.get("pool_client_id") or "").strip()
         if v != cur.get("pool_client_id", ""):
@@ -1127,6 +1140,10 @@ def public_settings(s=None):
             "pool_authorized": bool(s.get("pool_refresh_token")),
             "pool_device_name": s.get("pool_device_name") or "",
             "pool_account": s.get("pool_account") or "",
+            "strm_dir": s.get("strm_dir") or "",
+            "strm_temp_dir": s.get("strm_temp_dir") or "",
+            "strm_base_url": s.get("strm_base_url") or "",
+            "strm_token_set": bool(s.get("strm_token")),
             "tianyi_session_key_set": bool(s["tianyi_session_key"])}
 
 
@@ -1680,6 +1697,160 @@ def pool_disconnect():
     return {"authorized": False}
 
 
+
+# ---------------------------------------------------------------------------
+# STRM:把共享池条目生成 .strm 文件库(写入 OpenList 挂载的 NAS 本地目录),
+# 点播时经 /play 解析:取 CAS -> 秒传还原到天翼中转目录 -> 302 到直链。
+# ---------------------------------------------------------------------------
+_STRM_CACHE_LOCK = threading.Lock()
+
+
+def _strm_cache_path():
+    return os.path.join(DATA_DIR, "strm_cache.json")
+
+
+def _strm_cache_load():
+    try:
+        with open(_strm_cache_path(), encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _strm_cache_save(d):
+    tmp = _strm_cache_path() + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False)
+    os.replace(tmp, _strm_cache_path())
+
+
+def _strm_sanitize(name):
+    return re.sub(r'[\\/:*?"<>|]', " ", str(name or "")).strip() or "未命名"
+
+
+def _strm_score(entry):
+    q = str(entry.get("quality") or "")
+    m = re.search(r"(4320|2160|1440|1080|720|480)", q)
+    return (int(m.group(1)) if m else 0, entry.get("size") or 0)
+
+
+def _ol_mkdir_p(path):
+    parts = [p for p in path.split("/") if p]
+    cur = ""
+    for p in parts:
+        cur += "/" + p
+        try:
+            ol_post("/fs/mkdir", {"path": cur})
+        except Exception:  # noqa: BLE001  # 已存在等错误忽略,写入时会再报错
+            pass
+
+
+def pool_strm_generate(body, host):
+    """为一部剧/电影生成 STRM 文件树,返回 {count, dir}。"""
+    s = load_settings()
+    strm_dir = (s.get("strm_dir") or "").rstrip("/")
+    if not strm_dir:
+        raise ValueError("尚未配置 STRM 目录,请先在设置页填写")
+    if not (s.get("strm_temp_dir") or ""):
+        raise ValueError("尚未配置 STRM 中转目录(天翼),请先在设置页填写")
+    if not s.get("strm_token"):
+        import secrets as _secrets
+        s["strm_token"] = _secrets.token_urlsafe(24)
+        store_settings(s)
+    base = (s.get("strm_base_url") or "").rstrip("/") or ("http://" + host)
+    title = _strm_sanitize(body.get("title") or "")
+    year = str(body.get("year") or "").strip()
+    folder = title + (" (%s)" % year if year else "")
+    first = pool_series(body.get("tmdb_id"), body.get("media_type") or "", "")
+    seasons = first.get("seasons") or []
+    by_season = {}
+    if seasons:
+        for sn in seasons:
+            d = first if sn == first.get("season") else pool_series(
+                body.get("tmdb_id"), body.get("media_type") or "", sn)
+            by_season[sn] = d.get("entries") or []
+    else:
+        by_season[None] = first.get("entries") or []
+    written = 0
+    for sn, entries in by_season.items():
+        best = {}
+        for e in entries:
+            key = (e.get("season"), e.get("episode"))
+            if key not in best or _strm_score(e) > _strm_score(best[key]):
+                best[key] = e
+        for (season, episode), e in sorted(best.items(),
+                                           key=lambda kv: (kv[0][0] or 0, kv[0][1] or 0)):
+            if season is not None and episode is not None:
+                label = "S%02dE%02d" % (season, episode)
+                name = "%s.%s" % (title, label)
+                dest_dir = "%s/%s/Season %02d" % (strm_dir, folder, season)
+            else:
+                name = folder
+                dest_dir = "%s/%s" % (strm_dir, folder)
+            url = "%s/play/%s?t=%s&name=%s" % (
+                base, urllib.parse.quote(str(e["entry_id"])),
+                urllib.parse.quote(s["strm_token"]),
+                urllib.parse.quote(name))
+            _ol_mkdir_p(dest_dir)
+            ol_put(dest_dir + "/" + name + ".strm", url.encode("utf-8"))
+            written += 1
+    if not written:
+        raise ValueError("该条目暂无可生成 STRM 的源")
+    return {"count": written, "dir": strm_dir + "/" + folder}
+
+
+def strm_play_url(entry_id, token, name):
+    """点播解析:校验令牌,取 CAS(缓存),还原到中转目录,返回直链。"""
+    s = load_settings()
+    want = s.get("strm_token") or ""
+    if not want or not token or token != want:
+        raise PermissionError("令牌无效")
+    temp = (s.get("strm_temp_dir") or "").rstrip("/")
+    if not temp:
+        raise ValueError("尚未配置 STRM 中转目录")
+    with _STRM_CACHE_LOCK:
+        cache = _strm_cache_load()
+        hit = cache.get(str(entry_id)) or {}
+        cas_b64 = hit.get("cas_b64") or ""
+        fname = hit.get("name") or ""
+        if not cas_b64:
+            d = pool_issue([entry_id], {str(entry_id): name} if name else {})
+            items = d.get("items") or []
+            if not items:
+                fails = d.get("failures") or []
+                raise ValueError("取用 CAS 失败: %s"
+                                 % (fails[0]["msg"] if fails else "无可用源"))
+            cas_b64 = items[0]["b64"]
+            fname = items[0]["info"].get("name") or items[0]["name"]
+            cache[str(entry_id)] = {"cas_b64": cas_b64, "name": fname,
+                                    "ts": int(time.time())}
+            _strm_cache_save(cache)
+    dest = temp + "/" + fname
+    info = None
+    try:
+        info = ol_get(dest)
+    except Exception:  # noqa: BLE001
+        info = None
+    if not info or info.get("is_dir") or not info.get("raw_url"):
+        ok, msg = restore_openlist(base64.b64decode(cas_b64),
+                                    fname + ".cas", temp)
+        if not ok:
+            raise ValueError("还原失败: %s" % msg)
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            try:
+                info = ol_get(dest)
+            except Exception:  # noqa: BLE001
+                info = None
+            if info and not info.get("is_dir") and info.get("raw_url"):
+                break
+            time.sleep(1.5)
+    if not info or not info.get("raw_url"):
+        raise ValueError("还原后未取到播放直链,请稍后重试")
+    return info["raw_url"]
+
+
 def cas_summary(cas_bytes):
     obj = ct.decode_cas_bytes(cas_bytes)
     return {
@@ -1786,6 +1957,16 @@ class Handler(BaseHTTPRequestHandler):
         qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
         if path == "/healthz":
             return self.send_bytes("ok", "text/plain")
+        if path.startswith("/play/"):
+            entry_id = urllib.parse.unquote(path[len("/play/"):])
+            try:
+                url = strm_play_url(entry_id, (qs.get("t") or [""])[0],
+                                    (qs.get("name") or [""])[0])
+            except PermissionError as e:
+                return self.fail(str(e), status=403)
+            except Exception as e:  # noqa: BLE001
+                return self.fail(str(e), status=502)
+            return self.send_bytes("", status=302, extra={"Location": url})
         if path == "/":
             if password_required() and not session_ok(self):
                 return self.send_bytes(LOGIN_HTML, "text/html; charset=utf-8")
@@ -1883,6 +2064,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.ok(pool_start_device())
             if path == "/api/pool/token":
                 return self.ok(pool_poll_token(body.get("device_code")))
+            if path == "/api/pool/strm":
+                return self.ok(pool_strm_generate(
+                    body, self.headers.get("Host") or "127.0.0.1:8099"))
             if path == "/api/pool/issue":
                 return self.ok(pool_issue(body.get("entry_ids") or [],
                                           body.get("names") or {}))
@@ -2538,6 +2722,17 @@ button:disabled{opacity:.35}
 <button class="small grey" id="pooldiscbtn" onclick="poolDisconnect()" style="display:none">断开连接</button>
 <span id="poolstate" class="mut"></span></div>
 <div id="pooldev" class="msg"></div>
+<label class="mut">STRM 目录(OpenList 挂载的 NAS 本地目录)</label>
+<div class="row"><input id="cfgstrmdir" class="grow" placeholder="如 /NAS/strm">
+<button class="small grey" onclick="togglePicker('cfgstrmdir')">选目录</button></div>
+<label class="mut">STRM 中转目录(天翼云盘,点播临时还原)</label>
+<div class="row"><input id="cfgstrmtemp" class="grow" placeholder="如 /TV/天翼云盘在线/中转">
+<button class="small grey" onclick="togglePicker('cfgstrmtemp')">选目录</button></div>
+<label class="mut">STRM 解析地址(留空 = 生成时用当前访问地址)</label>
+<input id="cfgstrmbase" placeholder="如 http://192.168.111.2:8099">
+<div class="row"><span class="mut" id="strmtokenstate"></span>
+<button class="small grey" onclick="regenStrmToken()">重新生成解析令牌</button></div>
+<div class="mut">共享池详情页点「生成 STRM」后,Infuse 挂载 OpenList 即可刮削播放;重新生成令牌后旧 STRM 失效,需重新生成。</div>
 <details><summary class="mut">诊断信息(接口结构,仅字段名)</summary>
 <div class="mut">连接或浏览后若显示异常,把下面内容复制发给维护者对齐字段;不含令牌与账号信息。</div>
 <textarea id="pooldiag" rows="6" readonly placeholder="暂无"></textarea>
@@ -3075,7 +3270,8 @@ async function poolOpenDetail(i, season){
     ).join('')+'</div>';
     html+='<div class="row"><button class="green" onclick="poolIssueSelected()">⬆ 取用所选 CAS 到还原区</button>'
       +'<button onclick="openPoolSave()">另存所选 CAS 到网盘</button>'
-      +'<button onclick="openPoolRestore()">还原所选到网盘目录</button></div>'
+      +'<button onclick="openPoolRestore()">还原所选到网盘目录</button>'
+      +'<button onclick="poolGenStrm()">生成 STRM</button></div>'
       +'<div id="poolissuemsg" class="msg"></div>';
   }
   html+='</div>';
@@ -3158,6 +3354,20 @@ async function doPoolRestore(dir){
   }
   $('poolissuemsg').innerHTML='<span class=good>还原完成:成功 '+okN+' 份到 '+esc(dir)+'(CAS文件已保存至同目录)</span>'
     +(fails.length? '<br><span class=err>失败 '+fails.length+' 份:'+esc(fails.join('; '))+'</span>' : '');
+}
+async function poolGenStrm(){
+  const it=poolItems[poolDetailIdx]; if(!it) return;
+  $('poolissuemsg').innerHTML='<span class=mut>生成 STRM 中…</span>';
+  const d=await api('/api/pool/strm', {tmdb_id:it.tmdb_id, media_type:it.media_type||'',
+    title:poolDetailTitle||it.title||'', year:it.year||''});
+  if(d.ok) $('poolissuemsg').innerHTML='<span class=good>已生成 '+d.data.count+' 个 STRM 到 '+esc(d.data.dir)+'</span>';
+  else $('poolissuemsg').innerHTML='<span class=err>生成 STRM 失败:'+esc(d.msg)+'</span>';
+}
+async function regenStrmToken(){
+  if(!await askConfirm('重新生成解析令牌后,已生成的 STRM 将失效,需要重新生成。确定吗?')) return;
+  const d=await api('/api/settings', {strm_token_regen:true});
+  if(d.ok){ $('setmsg').innerHTML='<span class=good>解析令牌已重新生成</span>'; loadSettings(); }
+  else $('setmsg').innerHTML='<span class=err>'+esc(d.msg)+'</span>';
 }
 async function poolIssueSelected(){
   const sel=poolSelected(), ids=sel.ids, names=sel.names;
@@ -3352,6 +3562,10 @@ async function loadSettings(){
   $('cfgpoolurl').value=SETTINGS.pool_base_url||'';
   $('cfgpoolcid').value=SETTINGS.pool_client_id||'';
   $('cfgpooldev').value=SETTINGS.pool_device_name||'';
+  $('cfgstrmdir').value=SETTINGS.strm_dir||'';
+  $('cfgstrmtemp').value=SETTINGS.strm_temp_dir||'';
+  $('cfgstrmbase').value=SETTINGS.strm_base_url||'';
+  $('strmtokenstate').textContent=SETTINGS.strm_token_set? '解析令牌已生成' : '解析令牌未生成(首次生成 STRM 时自动创建)';
   $('tabbtn-pool').style.display = SETTINGS.pool_authorized? '' : 'none';
   $('pooldiscbtn').style.display = SETTINGS.pool_authorized? '' : 'none';
   $('poolstate').textContent = SETTINGS.pool_authorized?
@@ -3379,6 +3593,8 @@ async function saveSettings(){
     tianyi_enabled:$('cfgen189').checked, mobile_enabled:$('cfgen139').checked,
     pool_base_url:$('cfgpoolurl').value.trim(), pool_client_id:$('cfgpoolcid').value.trim(),
     pool_device_name:$('cfgpooldev').value.trim(),
+    strm_dir:$('cfgstrmdir').value.trim(), strm_temp_dir:$('cfgstrmtemp').value.trim(),
+    strm_base_url:$('cfgstrmbase').value.trim(),
     clear_cas139_pass:$('cfgpassclear').checked, clear_cas139_mail_cookies:$('cfgcookclear').checked};
   const d = await api('/api/settings', body);
   $('setmsg').innerHTML = d.ok? '<span class=good>已保存</span>' : '<span class=err>'+esc(d.msg)+'</span>';

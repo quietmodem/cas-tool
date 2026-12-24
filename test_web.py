@@ -1496,6 +1496,36 @@ def main():
                    {"entry_ids": [9001], "names": {"9001": "测试剧.S01E01.4K"}})
     check("共享池取用按剧名集号改名", d["ok"]
           and d["data"]["items"][0]["info"]["name"] == "测试剧.S01E01.4K.mkv", d)
+    # STRM:配置目录后生成文件树,点播解析 302 到直链,错令牌 403
+    st, d, _ = req("POST", base + "/api/settings",
+                   {"strm_dir": "/NAS/strm", "strm_temp_dir": "/TV/中转",
+                    "strm_base_url": "http://192.168.111.2:8099"})
+    check("STRM 设置保存", d["ok"] and d["data"]["strm_dir"] == "/NAS/strm", d)
+    put_before = len(captured["put"])
+    st, d, _ = req("POST", base + "/api/pool/strm",
+                   {"tmdb_id": 101, "media_type": "tv",
+                    "title": "测试剧", "year": 2026})
+    check("STRM 生成", d["ok"] and d["data"]["count"] >= 1, d)
+    strm_puts = [(urllib.parse.unquote(p or ""), b)
+                 for p, b in captured["put"][put_before:]]
+    check("STRM 文件路径与内容",
+          any(p.endswith(".strm") and b"/play/" in b and b"t=" in b
+              for p, b in strm_puts), strm_puts)
+    play_url = [b.decode() for p, b in strm_puts if p.endswith(".strm")][0]
+    play_path = play_url.split("8099", 1)[1]
+    class _NoRedir(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):
+            return None
+    opener = urllib.request.build_opener(_NoRedir)
+    try:
+        opener.open(base + play_path, timeout=30)
+        play_status, play_loc = 200, ""
+    except urllib.error.HTTPError as e:
+        play_status, play_loc = e.code, e.headers.get("Location") or ""
+    check("STRM 点播解析 302 直链", play_status == 302 and "/raw" in play_loc,
+          (play_status, play_loc))
+    st, d, _ = req("GET", base + "/play/9001?t=wrong-token")
+    check("STRM 错令牌 403", st == 403, (st, d))
     st, d, _ = req("GET", base + "/api/pool/diag")
     check("共享池诊断仅结构无令牌", d["ok"] and "catalog" in d["data"]
           and "at1" not in json.dumps(d["data"]), d)
