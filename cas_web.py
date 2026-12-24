@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.31.2"
+VERSION = "2.31.3"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1826,6 +1826,14 @@ def pool_strm_generate(body, host):
 
 _STRM_RECENT = []
 _STRM_LOG = []
+_STRM_ENTRY_LOCKS = {}
+_STRM_ENTRY_LOCKS_GUARD = threading.Lock()
+_STRM_URL_CACHE = {}
+
+
+def _strm_entry_lock(entry_id):
+    with _STRM_ENTRY_LOCKS_GUARD:
+        return _STRM_ENTRY_LOCKS.setdefault(str(entry_id), threading.Lock())
 
 
 def _strm_burst(entry_id):
@@ -1852,6 +1860,9 @@ def strm_play_url(entry_id, token, name, rel_dir="", ua="", range_hdr=""):
     _STRM_LOG.append({"ts": int(time.time()), "entry_id": str(entry_id),
                       "name": name, "ua": ua, "range": range_hdr})
     del _STRM_LOG[:-50]
+    hit_url = _STRM_URL_CACHE.get(str(entry_id))
+    if hit_url and time.time() - hit_url[1] < 600:
+        return hit_url[0]
     # 防刮削误触发:刮削探针是短时间内密集请求多个不同条目,真点播是单个条目。
     # 未还原条目先短暂等待观察是否出现密集请求,是探针则 503 不还原,
     # 单个请求则同一次请求内直接还原播放,无需二次点播。
@@ -1863,6 +1874,14 @@ def strm_play_url(entry_id, token, name, rel_dir="", ua="", range_hdr=""):
             time.sleep(3)
             if _strm_burst(entry_id) >= 3:
                 raise _StrmProbe()
+    with _strm_entry_lock(entry_id):
+        return _strm_play_resolve(entry_id, name, rel_dir, temp, s)
+
+
+def _strm_play_resolve(entry_id, name, rel_dir, temp, s):
+    hit_url = _STRM_URL_CACHE.get(str(entry_id))
+    if hit_url and time.time() - hit_url[1] < 600:
+        return hit_url[0]
     with _STRM_CACHE_LOCK:
         cache = _strm_cache_load()
         hit = cache.get(str(entry_id)) or {}
@@ -1895,28 +1914,39 @@ def strm_play_url(entry_id, token, name, rel_dir="", ua="", range_hdr=""):
             except Exception:  # noqa: BLE001
                 pass
     dest = temp + "/" + fname
-    info = None
-    try:
-        info = ol_get(dest)
-    except Exception:  # noqa: BLE001
-        info = None
-    if not info or info.get("is_dir") or not info.get("raw_url"):
-        ok, msg = restore_openlist(base64.b64decode(cas_b64),
-                                    fname + ".cas", temp)
-        if not ok:
-            raise ValueError("还原失败: %s" % msg)
+
+    def _fetch():
+        try:
+            info = ol_get(dest)
+        except Exception:  # noqa: BLE001
+            return None
+        if info and not info.get("is_dir") and info.get("raw_url"):
+            return info["raw_url"]
+        return None
+
+    url = _fetch()
+    if not url:
+        # 还原前先刷新目录确认文件是否已存在,避免重复还原产生重名文件
+        exists = False
+        try:
+            exists = any(e.get("name") == fname and not e.get("is_dir")
+                         for e in ol_list(temp, refresh=True))
+        except Exception:  # noqa: BLE001
+            exists = False
+        if not exists:
+            ok, msg = restore_openlist(base64.b64decode(cas_b64),
+                                        fname + ".cas", temp)
+            if not ok:
+                raise ValueError("还原失败: %s" % msg)
         deadline = time.time() + 30
-        while time.time() < deadline:
-            try:
-                info = ol_get(dest)
-            except Exception:  # noqa: BLE001
-                info = None
-            if info and not info.get("is_dir") and info.get("raw_url"):
-                break
-            time.sleep(1.5)
-    if not info or not info.get("raw_url"):
+        while time.time() < deadline and not url:
+            url = _fetch()
+            if not url:
+                time.sleep(0.5)
+    if not url:
         raise ValueError("还原后未取到播放直链,请稍后重试")
-    return info["raw_url"]
+    _STRM_URL_CACHE[str(entry_id)] = (url, time.time())
+    return url
 
 
 
