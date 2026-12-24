@@ -1543,6 +1543,16 @@ def main():
     st, d, _ = req("POST", base + "/api/pool/strm/follow",
                    {"action": "remove", "tmdb_id": 101})
     check("取消追剧", d["ok"] and not d["data"]["following"], d)
+    st, d, _ = req("POST", base + "/api/settings",
+                   {"strm_check_cron": "30 3 * * *", "strm_temp_keep_days": "7",
+                    "strm_antiprobe": "0"})
+    check("cron/保留天数/防刮削保存",
+          d["ok"] and d["data"]["strm_check_cron"] == "30 3 * * *"
+          and d["data"]["strm_temp_keep_days"] == "7"
+          and d["data"]["strm_antiprobe"] is False, d)
+    st, d, _ = req("POST", base + "/api/settings",
+                   {"strm_check_cron": "0 4 * * *", "strm_temp_keep_days": "30",
+                    "strm_antiprobe": "1"})
     st, d, _ = req("POST", base + "/api/pool/strm/cleanup", {})
     check("中转目录清理接口", d["ok"] and "removed" in d["data"], d)
     st, d, _ = req("GET", base + "/play/9001?t=wrong-token")

@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.31.3"
+VERSION = "2.31.4"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1009,14 +1009,22 @@ def update_settings(body):
             cur[k] = v.rstrip("/") or ("/" if v else "")
     if "strm_base_url" in body:
         cur["strm_base_url"] = str(body.get("strm_base_url") or "").strip().rstrip("/")
-    if "strm_check_cron" in body and str(body.get("strm_check_cron") or "").strip():
-        _cron_validate(str(body["strm_check_cron"]).strip())
-    if "strm_temp_keep_days" in body and str(body.get("strm_temp_keep_days") or "").strip():
-        try:
-            if int(body["strm_temp_keep_days"]) < 0:
-                raise ValueError
-        except (TypeError, ValueError):
-            raise ValueError("中转目录保留天数须为不小于 0 的整数")
+    if "strm_check_cron" in body:
+        v = str(body.get("strm_check_cron") or "").strip()
+        if v:
+            _cron_validate(v)
+        cur["strm_check_cron"] = v
+    if "strm_temp_keep_days" in body:
+        v = str(body.get("strm_temp_keep_days") or "").strip()
+        if v:
+            try:
+                if int(v) < 0:
+                    raise ValueError
+            except (TypeError, ValueError):
+                raise ValueError("中转目录保留天数须为不小于 0 的整数")
+        cur["strm_temp_keep_days"] = v
+    if "strm_antiprobe" in body:
+        cur["strm_antiprobe"] = "1" if str(body.get("strm_antiprobe")) == "1" else "0"
     if body.get("strm_token_regen"):
         import secrets as _secrets
         cur["strm_token"] = _secrets.token_urlsafe(24)
