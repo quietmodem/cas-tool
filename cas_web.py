@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.33.0"
+VERSION = "2.33.1"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1917,30 +1917,6 @@ def strm_play_url(entry_id, token, name, rel_dir="", ua="", range_hdr=""):
     hit_url = _STRM_URL_CACHE.get(str(entry_id))
     if hit_url and time.time() - hit_url[1] < 600:
         return hit_url[0]
-    # 防刮削误触发:刮削探针是短时间内密集请求多个不同条目,真点播是单个条目。
-    # 未还原条目先短暂等待观察是否出现密集请求,是探针则 503 不还原,
-    # 单个请求则同一次请求内直接还原播放,无需二次点播。
-    hits = _STRM_ENTRY_HITS.setdefault(str(entry_id), [])
-    hits.append(time.time())
-    del hits[:-20]
-    # 同一集被反复请求是真点播(探针每集只请求一两次),放行防刮削判定
-    repeat_play = len([t for t in hits if time.time() - t <= 300]) >= 3
-    if s.get("strm_antiprobe") == "1" and not repeat_play:
-        cached = (_strm_cache_load().get(str(entry_id)) or {}).get("cas_b64")
-        if not cached:
-            # 刮削探针也可能串行逐集请求:近 10 分钟已新还原 2 集以上,
-            # 后续新集判定为探针跳过(已还原集不受影响,真点播稍后再试)
-            now = time.time()
-            recent_new = [t for t in _STRM_NEW_RESTORES if now - t <= 600]
-            if len(recent_new) >= 2:
-                raise _StrmProbe()
-            if _strm_burst(entry_id) >= 3:
-                raise _StrmProbe()
-            time.sleep(3)
-            if _strm_burst(entry_id) >= 3:
-                raise _StrmProbe()
-            _STRM_NEW_RESTORES.append(time.time())
-            del _STRM_NEW_RESTORES[:-50]
     with _strm_entry_lock(entry_id):
         return _strm_play_resolve(entry_id, name, rel_dir, temp, s)
 
@@ -2317,8 +2293,6 @@ class Handler(BaseHTTPRequestHandler):
                                     (qs.get("p") or [""])[0],
                                     self.headers.get("User-Agent") or "",
                                     self.headers.get("Range") or "")
-            except _StrmProbe:
-                return self.fail("疑似刮削探针,已跳过还原", status=503)
             except PermissionError as e:
                 return self.fail(str(e), status=403)
             except Exception as e:  # noqa: BLE001
@@ -3130,7 +3104,6 @@ button:disabled{opacity:.35}
 <input id="cfgstrmcron" placeholder="0 4 * * *">
 <label class="mut">中转目录保留天数(超期自动删除,0 = 不清理)</label>
 <input id="cfgstrmkeep" type="number" min="0" placeholder="30">
-<label><input type="checkbox" id="cfgstrmantiprobe"> 防刮削误触发(密集请求多集判定为刮削探针不还原,单个点播直接播放)</label>
 <label class="mut">追剧列表(按上方 cron 自动检查新集并更新 STRM)</label>
 <div id="strmfollows"></div>
 <div class="row"><button class="small grey" onclick="strmCheckNow()">立即检查更新</button>
@@ -4058,7 +4031,6 @@ async function loadSettings(){
   $('cfgstrmbase').value=SETTINGS.strm_base_url||'';
   $('cfgstrmcron').value=SETTINGS.strm_check_cron||'0 4 * * *';
   $('cfgstrmkeep').value=SETTINGS.strm_temp_keep_days||'30';
-  $('cfgstrmantiprobe').checked=!!SETTINGS.strm_antiprobe;
   $('strmtokenstate').textContent=SETTINGS.strm_token_set? '解析令牌已生成' : '解析令牌未生成(首次生成 STRM 时自动创建)';
   $('tabbtn-pool').style.display = SETTINGS.pool_authorized? '' : 'none';
   $('poolcard').style.display =
@@ -4093,7 +4065,6 @@ async function saveSettings(){
     strm_base_url:$('cfgstrmbase').value.trim(),
     strm_check_cron:$('cfgstrmcron').value.trim(),
     strm_temp_keep_days:$('cfgstrmkeep').value.trim(),
-    strm_antiprobe:$('cfgstrmantiprobe').checked? '1':'0',
     clear_cas139_pass:$('cfgpassclear').checked, clear_cas139_mail_cookies:$('cfgcookclear').checked};
   const d = await api('/api/settings', body);
   $('setmsg').innerHTML = d.ok? '<span class=good>已保存</span>' : '<span class=err>'+esc(d.msg)+'</span>';
