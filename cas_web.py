@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.33.6"
+VERSION = "2.33.7"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1478,8 +1478,15 @@ def _pool_norm_item(base, x):
             "in_pool": x.get("in_pool", True)}
 
 
+_POOL_CACHE = {}
+
+
 def pool_catalog(page=1, limit=60, order="", media_type="", year="",
                  category=""):
+    cache_key = ("catalog", page, order, media_type, year, category)
+    hit = _POOL_CACHE.get(cache_key)
+    if hit and time.time() - hit[0] < 300:
+        return hit[1]
     base, _cid = _pool_cfg()
     query = {"page": page, "page_num": page,
              "offset": (page - 1) * limit,
@@ -1499,11 +1506,17 @@ def pool_catalog(page=1, limit=60, order="", media_type="", year="",
     if has_more is None:
         has_more = bool(total and page * limit < int(total)) or len(items) >= limit
     applied = data.get("applied") if isinstance(data, dict) else None
-    return {"items": out, "page": page, "total": total,
-            "has_more": bool(has_more), "applied": applied}
+    result = {"items": out, "page": page, "total": total,
+              "has_more": bool(has_more), "applied": applied}
+    _POOL_CACHE[cache_key] = (time.time(), result)
+    return result
 
 
 def pool_categories(media_type=""):
+    cache_key = ("categories", media_type)
+    hit = _POOL_CACHE.get(cache_key)
+    if hit and time.time() - hit[0] < 3600:
+        return hit[1]
     query = {"media_type": media_type} if media_type else None
     data = pool_request("GET", "/api/v1/categories", query=query,
                         diag_key="categories")
@@ -1520,6 +1533,7 @@ def pool_categories(media_type=""):
                             "count": counts.get(n["code"])})
                 walk(n.get("children"), depth + 1)
         walk(data["tree"], 0)
+        _POOL_CACHE[cache_key] = (time.time(), out)
         return out
     items, _t, _h = _pool_list_and_total(data)
     for x in items:
@@ -1532,6 +1546,7 @@ def pool_categories(media_type=""):
                 out.append({"name": str(name),
                             "label": str(x.get("label") or name),
                             "count": x.get("count") or x.get("total")})
+    _POOL_CACHE[cache_key] = (time.time(), out)
     return out
 
 
@@ -1759,6 +1774,7 @@ def pool_account_name():
 
 
 def pool_disconnect():
+    _POOL_CACHE.clear()
     s = load_settings()
     s["pool_access_token"] = ""
     s["pool_refresh_token"] = ""
