@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.36.0"
+VERSION = "2.36.1"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -2364,12 +2364,11 @@ def scan_strm_generate(items, host):
                     season = 1
         # 剧名/年份:优先路径文件夹,其次 CAS 内部文件名
         folder = _strm_sanitize(title_folder)
-        if not re.search(r"\(\d{4}\)", folder):
+        if not folder or folder.lower() in ("season",):
             ym = re.search(r"(19|20)\d{2}", info_name)
             base_title = re.split(r"(?i)S\d{1,2}E\d{1,3}", info_name)[0]
             base_title = re.sub(r"[._]+", " ", base_title).strip(" -")
-            if not folder or folder.lower() in ("season",):
-                folder = _strm_sanitize(base_title)
+            folder = _strm_sanitize(base_title)
             if ym and folder and not re.search(r"\d{4}", folder):
                 folder = "%s (%s)" % (folder, ym.group(0))
         if not folder:
@@ -2393,6 +2392,11 @@ def scan_strm_generate(items, host):
         _ol_mkdir_p(dest_dir)
         ol_put(dest_dir + "/" + name + ".strm", url.encode("utf-8"))
         ext = os.path.splitext(info_name)[1] or ".mkv"
+        try:
+            renamed = ct.rename_cas_bytes(base64.b64decode(b64), name + ext)
+            b64 = base64.b64encode(renamed).decode("ascii")
+        except Exception:  # noqa: BLE001
+            pass
         _strm_archive_cas(entry_id, name, rel_dir, b64, name + ext)
         written += 1
     if not written:
