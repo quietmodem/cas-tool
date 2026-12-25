@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.36.1"
+VERSION = "2.36.2"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -3302,6 +3302,7 @@ button:disabled{opacity:.35}
 <label class="mut"><input type="checkbox" id="sidecar" style="width:auto" checked> 还原成功后,CAS文件保存至同目录</label>
 <button class="green" id="btnTy" onclick="doRestore('tianyi')">还原到天翼云盘</button>
 <button class="green" id="btnMb" onclick="doRestore('mobile')">还原到移动云盘</button>
+<button onclick="batchGenStrm()">生成 STRM</button>
 </div><div id="restoremsg" class="msg"></div>
 </div>
 </div>
@@ -3366,7 +3367,8 @@ button:disabled{opacity:.35}
 <button class="grey" onclick="downloadInboxZip()">⬇ 打包下载所选</button>
 <button class="grey" onclick="deleteInboxSel()">删除所选</button>
 <button class="grey" onclick="clearInbox()">清空收件箱</button></div>
-<div class="row"><button onclick="openInboxBatchSave()">批量另存到网盘</button></div>
+<div class="row"><button onclick="openInboxBatchSave()">批量另存到网盘</button>
+<button onclick="inboxGenStrm()">生成 STRM</button></div>
 </div>
 </div></div>
 
@@ -3895,6 +3897,15 @@ function renderInbox(){
   applyInboxFilter();
 }
 function inboxCheckAll(v){ if(v && inboxVisMixed()) return; document.querySelectorAll('.inboxchk').forEach(c=>{ if(v && !rowVisible(c)) return; c.checked=v; }); }
+async function genStrmFrom(picked, msgId){
+  if(!picked.length){ alert('请先勾选 CAS'); return; }
+  $(msgId).innerHTML='<span class=mut>生成 STRM 中…</span>';
+  const d=await api('/api/scan/strm', {items:picked.map(it=>({b64:it.b64, src:it.src||'', name:it.name, info:it.info}))});
+  $(msgId).innerHTML=d.ok? '<span class=good>已生成 '+d.data.count+' 个 STRM,CAS 已归档到同目录</span>'
+    : '<span class=err>生成 STRM 失败:'+esc(d.msg)+'</span>';
+}
+function batchGenStrm(){ genStrmFrom(batchItems.filter(it=>it.checked), 'restoremsg'); }
+function inboxGenStrm(){ genStrmFrom(pickedInbox(), 'inboxmsg'); }
 function pickedInbox(){ const out=[]; inboxItems.forEach((it,i)=>{ const c=document.querySelector('.inboxchk[data-i="'+i+'"]'); if(c && c.checked) out.push(it); }); return out; }
 function pushOneInbox(i){
   const it=inboxItems[i]; if(!it) return;
