@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.36.2"
+VERSION = "2.37.0"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -2375,6 +2375,19 @@ def scan_strm_generate(items, host):
             folder = "未命名"
         vm = re.search(r"(4320|2160|1440|1080|720|480)p", info_name, re.I)
         variant = (vm.group(1) + "p") if vm else ""
+        # 手动确认/修改的字段优先
+        if it.get("title"):
+            folder = _strm_sanitize(str(it["title"]))
+            if it.get("year"):
+                folder = "%s (%s)" % (folder, it["year"])
+        if it.get("season") not in (None, ""):
+            season = int(it["season"])
+        if it.get("episode") not in (None, ""):
+            episode = int(it["episode"])
+            if season is None:
+                season = 1
+        if it.get("variant") is not None:
+            variant = str(it["variant"] or "")
         # 同集多分辨率才带后缀:先按无后缀命名,冲突时由同名覆盖风险提示
         if season is not None and episode is not None:
             name = "%s.S%02dE%02d" % (folder, season, episode)
@@ -2402,6 +2415,55 @@ def scan_strm_generate(items, host):
     if not written:
         raise ValueError("未选择可生成 STRM 的 CAS")
     return {"count": written}
+
+
+def scan_strm_parse(items):
+    """预览解析:返回每份 CAS 解析出的剧名/年份/季/集/分辨率,供确认修改。"""
+    out = []
+    for it in items or []:
+        info_name = str((it.get("info") or {}).get("name") or it.get("name") or "")
+        segs = [p for p in str(it.get("src") or "").split("/") if p]
+        dirs = segs[:-1]
+        season = None
+        title_folder = ""
+        for i, seg in enumerate(dirs):
+            m = re.match(r"(?i)season\s*(\d+)$", seg) or re.match(r"(?i)s(\d+)$", seg)
+            if m:
+                season = int(m.group(1))
+                if i > 0:
+                    title_folder = dirs[i - 1]
+                break
+        if not title_folder and dirs:
+            title_folder = dirs[-1]
+        episode = None
+        m = re.search(r"(?i)S(\d{1,2})E(\d{1,3})", info_name)
+        if m:
+            if season is None:
+                season = int(m.group(1))
+            episode = int(m.group(2))
+        else:
+            m = re.search(r"第\s*(\d{1,3})\s*集", info_name)
+            if m:
+                episode = int(m.group(1))
+                if season is None:
+                    season = 1
+        folder = _strm_sanitize(title_folder)
+        year = ""
+        ym = re.search(r"\((\d{4})\)", folder)
+        if ym:
+            year = ym.group(1)
+            folder = folder[:ym.start()].strip()
+        if not folder or folder.lower() in ("season",):
+            ym = re.search(r"(19|20)\d{2}", info_name)
+            base_title = re.split(r"(?i)S\d{1,2}E\d{1,3}", info_name)[0]
+            folder = _strm_sanitize(re.sub(r"[._]+", " ", base_title).strip(" -"))
+            year = ym.group(0) if ym else ""
+        vm = re.search(r"(4320|2160|1440|1080|720|480)p", info_name, re.I)
+        out.append({"title": folder, "year": year, "season": season,
+                    "episode": episode,
+                    "variant": (vm.group(1) + "p") if vm else "",
+                    "info_name": info_name})
+    return out
 
 
 def strm_prefetch_enqueue(items):
@@ -2793,6 +2855,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/pool/strm":
                 return self.ok(pool_strm_generate(
                     body, self.headers.get("Host") or "127.0.0.1:8099"))
+            if path == "/api/scan/strm/parse":
+                return self.ok(scan_strm_parse(body.get("items") or []))
             if path == "/api/scan/strm":
                 return self.ok(scan_strm_generate(
                     body.get("items") or [],
@@ -3515,6 +3579,13 @@ button:disabled{opacity:.35}
 </div>
 </div>
 </div>
+<div id="strmpreview" class="card" style="display:none;position:fixed;left:4%;right:4%;top:8%;max-height:84%;overflow:auto;z-index:50;box-shadow:0 4px 24px rgba(0,0,0,.25)">
+<h2>确认 STRM 命名</h2>
+<div class="mut">识别结果如下,可修改剧名/年份/季/集/分辨率,确认后生成。季集留空按电影生成。</div>
+<div id="strmpreviewrows"></div>
+<div class="row"><button class="green" onclick="confirmGenStrm()">确认生成</button>
+<button class="grey" onclick="$('strmpreview').style.display='none'">取消</button></div>
+</div>
 <script>
 let curPath='/', curCasB64='', curCasName='';
 const $=id=>document.getElementById(id);
@@ -3742,14 +3813,10 @@ function pushScanToRestore(){
   switchTab('restore');
   window.scrollTo({top:0, behavior:'smooth'});
 }
-async function scanGenStrm(){
+function scanGenStrm(){
   const picked=[];
-  scanItems.forEach((it,i)=>{ const c=document.querySelector('.scanchk[data-i="'+i+'"]'); if(c && c.checked) picked.push({b64:it.b64, src:it.src, name:it.name, info:it.info}); });
-  if(!picked.length){ alert('请先在扫描列表中勾选 cas'); return; }
-  $('scanrestoremsg').innerHTML='<span class=mut>生成 STRM 中…</span>';
-  const d=await api('/api/scan/strm', {items:picked});
-  $('scanrestoremsg').innerHTML=d.ok? '<span class=good>已生成 '+d.data.count+' 个 STRM,CAS 已归档到同目录</span>'
-    : '<span class=err>生成 STRM 失败:'+esc(d.msg)+'</span>';
+  scanItems.forEach((it,i)=>{ const c=document.querySelector('.scanchk[data-i="'+i+'"]'); if(c && c.checked) picked.push(it); });
+  genStrmFrom(picked, 'scanrestoremsg');
 }
 let scanRestoring=false;
 async function refreshScanState(it, cache){
@@ -3897,11 +3964,30 @@ function renderInbox(){
   applyInboxFilter();
 }
 function inboxCheckAll(v){ if(v && inboxVisMixed()) return; document.querySelectorAll('.inboxchk').forEach(c=>{ if(v && !rowVisible(c)) return; c.checked=v; }); }
+let strmPreviewItems=[], strmPreviewMsg='';
 async function genStrmFrom(picked, msgId){
   if(!picked.length){ alert('请先勾选 CAS'); return; }
-  $(msgId).innerHTML='<span class=mut>生成 STRM 中…</span>';
-  const d=await api('/api/scan/strm', {items:picked.map(it=>({b64:it.b64, src:it.src||'', name:it.name, info:it.info}))});
-  $(msgId).innerHTML=d.ok? '<span class=good>已生成 '+d.data.count+' 个 STRM,CAS 已归档到同目录</span>'
+  strmPreviewItems=picked; strmPreviewMsg=msgId;
+  const d=await api('/api/scan/strm/parse', {items:picked.map(it=>({src:it.src||'', name:it.name, info:it.info}))});
+  if(!d.ok){ $(msgId).innerHTML='<span class=err>'+esc(d.msg)+'</span>'; return; }
+  $('strmpreviewrows').innerHTML=d.data.map((p,i)=>
+    '<div class=row style="flex-wrap:wrap"><span class=mut style="min-width:180px">'+esc(p.info_name)+'</span>'
+    +'<input id="sp_title'+i+'" value="'+esc(p.title)+'" placeholder="剧名/片名" style="width:150px">'
+    +'<input id="sp_year'+i+'" value="'+esc(p.year)+'" placeholder="年份" style="width:60px">'
+    +'<span class=mut>S</span><input id="sp_season'+i+'" type=number value="'+(p.season==null?'':p.season)+'" style="width:50px">'
+    +'<span class=mut>E</span><input id="sp_episode'+i+'" type=number value="'+(p.episode==null?'':p.episode)+'" style="width:50px">'
+    +'<input id="sp_variant'+i+'" value="'+esc(p.variant)+'" placeholder="分辨率" style="width:70px"></div>').join('');
+  $('strmpreview').style.display='block';
+}
+async function confirmGenStrm(){
+  const items=strmPreviewItems.map((it,i)=>({b64:it.b64, src:it.src||'', name:it.name, info:it.info,
+    title:$('sp_title'+i).value.trim(), year:$('sp_year'+i).value.trim(),
+    season:$('sp_season'+i).value, episode:$('sp_episode'+i).value,
+    variant:$('sp_variant'+i).value.trim()}));
+  $('strmpreview').style.display='none';
+  $(strmPreviewMsg).innerHTML='<span class=mut>生成 STRM 中…</span>';
+  const d=await api('/api/scan/strm', {items:items});
+  $(strmPreviewMsg).innerHTML=d.ok? '<span class=good>已生成 '+d.data.count+' 个 STRM,CAS 已归档到同目录</span>'
     : '<span class=err>生成 STRM 失败:'+esc(d.msg)+'</span>';
 }
 function batchGenStrm(){ genStrmFrom(batchItems.filter(it=>it.checked), 'restoremsg'); }
