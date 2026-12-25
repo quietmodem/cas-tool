@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.39.0"
+VERSION = "2.39.1"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -3638,7 +3638,7 @@ button:disabled{opacity:.35}
 <label class="mut">STRM 解析地址(留空 = 生成时用当前访问地址)</label>
 <input id="cfgstrmbase" placeholder="如 http://192.168.111.2:8099">
 <div class="row"><span class="mut" id="strmtokenstate"></span>
-<button class="small grey" onclick="regenStrmToken()">重新生成解析令牌</button></div>
+</div>
 <div class="mut">共享池详情页点「生成 STRM」后,Infuse 挂载 OpenList 即可刮削播放;重新生成令牌后旧 STRM 失效,需重新生成。</div>
 <label class="mut">自动检查时间(cron,分 时 日 月 周;同时清理中转目录)</label>
 <input id="cfgstrmcron" placeholder="0 4 * * *">
