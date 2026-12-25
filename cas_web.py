@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.38.0"
+VERSION = "2.39.0"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -2593,6 +2593,77 @@ def strm_prefetch_loop():
         time.sleep(20)
 
 
+def strm_audit_once():
+    """定期比对 STRM 库:缺归档 CAS 的池子条目入预取队列补漏,
+    自有 CAS 缺失只报告。返回 {checked, enqueued, missing_local}。"""
+    s = load_settings()
+    strm_dir = (s.get("strm_dir") or "").rstrip("/")
+    if not strm_dir:
+        return {"checked": 0, "enqueued": 0, "missing_local": []}
+    checked = 0
+    enqueue = []
+    missing_local = []
+
+    def walk(path, rel, depth):
+        nonlocal checked
+        if depth > 4:
+            return
+        try:
+            entries = ol_list(path)
+        except Exception:  # noqa: BLE001
+            return
+        names = [e["name"] for e in entries if not e["is_dir"]]
+        for e in entries:
+            if e["is_dir"]:
+                walk(path + "/" + e["name"],
+                     (rel + "/" + e["name"]).strip("/"), depth + 1)
+            elif e["name"].lower().endswith(".strm"):
+                checked += 1
+                stem = e["name"][:-5]
+                if any(n.startswith(stem + ".") and n.lower().endswith(".cas")
+                       for n in names):
+                    continue
+                # 缺归档 CAS:读 STRM 内容解析 entry_id
+                try:
+                    info = ol_get(path + "/" + e["name"])
+                    raw = info.get("raw_url") or ""
+                    text = _fetch(raw).decode("utf-8", "ignore") if raw else ""
+                except Exception:  # noqa: BLE001
+                    continue
+                m = re.search(r"/play/([^?&]+)", text)
+                if not m:
+                    continue
+                entry_id = urllib.parse.unquote(m.group(1))
+                q = urllib.parse.parse_qs(urllib.parse.urlparse(text.strip()).query)
+                name = (q.get("name") or [stem])[0]
+                rel_dir = (q.get("p") or [rel])[0]
+                if entry_id.startswith("local-"):
+                    missing_local.append(rel + "/" + e["name"])
+                else:
+                    enqueue.append({"entry_id": entry_id, "name": name,
+                                    "rel_dir": rel_dir, "title": stem})
+
+    walk(strm_dir, "", 0)
+    added = strm_prefetch_enqueue(enqueue) if enqueue else 0
+    if added or missing_local:
+        token = (s.get("tg_bot_token") or "").strip()
+        allow = (s.get("tg_allow_id") or "").strip()
+        if token and allow:
+            lines = []
+            if added:
+                lines.append("STRM 补漏:%d 份 CAS 未归档,已入预取队列" % added)
+            if missing_local:
+                lines.append("自有 CAS 缺失 %d 份(需手动补):\n%s"
+                             % (len(missing_local),
+                                "\n".join(missing_local[:10])))
+            try:
+                tg_send(token, allow, "\n".join(lines))
+            except Exception:  # noqa: BLE001
+                pass
+    return {"checked": checked, "enqueued": added,
+            "missing_local": missing_local}
+
+
 def strm_follow_loop():
     import datetime as _dt
     last_run = ""
@@ -2604,6 +2675,7 @@ def strm_follow_loop():
                 last_run = stamp
                 strm_follow_check_once()
                 strm_temp_cleanup()
+                strm_audit_once()
         except Exception:  # noqa: BLE001
             pass
         time.sleep(30)
@@ -2862,6 +2934,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/pool/strm/follow":
                 return self.ok(pool_strm_follow(
                     body, self.headers.get("Host") or "127.0.0.1:8099"))
+            if path == "/api/pool/strm/audit":
+                return self.ok(strm_audit_once())
             if path == "/api/pool/strm/cleanup":
                 return self.ok({"removed": strm_temp_cleanup()})
             if path == "/api/pool/strm/clear":
@@ -3578,6 +3652,7 @@ button:disabled{opacity:.35}
 <div id="strmfollows"></div>
 <div class="row"><button class="small grey" onclick="strmCheckNow()">立即检查更新</button>
 <button class="small grey" onclick="strmCleanupNow()">清理超期文件</button>
+<button class="small grey" onclick="strmAuditNow()">比对补漏 CAS</button>
 <button class="small grey" onclick="strmClearNow()">清空中转目录</button>
 <span id="strmcheckmsg" class="msg"></span></div>
 <details><summary class="mut">诊断信息(接口结构,仅字段名)</summary>
@@ -4318,6 +4393,14 @@ async function loadStrmFollows(){
 async function strmUnfollow(tmdbId){
   await api('/api/pool/strm/follow', {action:'remove', tmdb_id:tmdbId});
   loadStrmFollows(); poolRefreshFollowBtn();
+}
+async function strmAuditNow(){
+  $('strmcheckmsg').innerHTML='<span class=mut>比对中…</span>';
+  const d=await api('/api/pool/strm/audit', {});
+  $('strmcheckmsg').innerHTML=d.ok
+    ? '<span class=good>已比对 '+d.data.checked+' 个 STRM,补漏入队 '+d.data.enqueued+' 份'
+      +(d.data.missing_local.length? ',自有 CAS 缺失 '+d.data.missing_local.length+' 份(见 TG 通知)' : '')+'</span>'
+    : '<span class=err>'+esc(d.msg)+'</span>';
 }
 async function strmCheckNow(){
   $('strmcheckmsg').innerHTML='<span class=mut>检查中…</span>';
