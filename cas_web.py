@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.37.0"
+VERSION = "2.38.0"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -2147,6 +2147,19 @@ def pool_strm_follow(body, host):
             items = [x for x in items if str(x.get("tmdb_id")) != tmdb_id]
             _strm_follows_save(items)
             return {"following": False, "follows": items}
+        if body.get("pending"):
+            # 未收录蹲守:先记录,检查时发现收录再生成
+            item = {"tmdb_id": tmdb_id,
+                    "media_type": body.get("media_type") or "",
+                    "title": body.get("title") or "",
+                    "year": body.get("year") or "",
+                    "count": 0, "pending": True,
+                    "last_check": int(time.time()), "last_new": 0}
+            items = [x for x in items if str(x.get("tmdb_id")) != tmdb_id]
+            items.append(item)
+            _strm_follows_save(items)
+            return {"following": True, "pending": True, "count": 0,
+                    "follows": items}
         gen = pool_strm_generate(body, host)
         item = {"tmdb_id": tmdb_id,
                 "media_type": body.get("media_type") or "",
@@ -2177,11 +2190,13 @@ def strm_follow_check_once(host=""):
         try:
             count = len(_pool_best_entries(body))
             if count > int(item.get("count") or 0):
+                was_pending = bool(item.get("pending"))
+                item["pending"] = False
                 gen = pool_strm_generate(body, host or "127.0.0.1:8099")
                 count = gen["count"]
                 updates.append({"title": item.get("title"),
                                 "old": int(item.get("count") or 0),
-                                "new": count})
+                                "new": count, "pending": was_pending})
                 item["last_new"] = int(time.time())
         except Exception:  # noqa: BLE001  # 单部失败不影响其他,下轮再试
             continue
@@ -2197,7 +2212,9 @@ def strm_follow_check_once(host=""):
             for u in updates:
                 try:
                     tg_send(token, allow,
-                            "追剧更新:《%s》%s → %s 集,STRM 已更新"
+                            ("蹲守收录:《%s》已收录,STRM 已生成(%s 集)"
+                             % (u.get("title"), u.get("new"))) if u.get("pending")
+                            else "追剧更新:《%s》%s → %s 集,STRM 已更新"
                             % (u.get("title"), u.get("old"), u.get("new")))
                 except Exception:  # noqa: BLE001
                     pass
@@ -4137,7 +4154,16 @@ let poolDetailIdx=-1, poolDetailTitle='';
 async function poolOpenDetail(i, season){
   const it=poolItems[i]; if(!it) return;
   poolDetailIdx=i;
-  if(it.in_pool===false){ alert('该条目尚未收录到共享池,暂无可取用的源'); return; }
+  if(it.in_pool===false){
+    if(await askConfirm('该条目尚未收录。加入蹲守?收录后自动生成 STRM 并推送通知。')){
+      const d=await api('/api/pool/strm/follow', {action:'add', pending:true,
+        tmdb_id:it.tmdb_id, media_type:it.media_type||'',
+        title:it.title||'', year:it.year||''});
+      alert(d.ok? '已加入蹲守,收录后自动生成 STRM' : '加入失败:'+d.msg);
+      loadStrmFollows();
+    }
+    return;
+  }
   $('pooldetail').innerHTML='<div class=mut>加载详情中…</div>';
   const d=await api('/api/pool/series?tmdb_id='+encodeURIComponent(it.tmdb_id)
     +'&media_type='+encodeURIComponent(it.media_type||'')
@@ -4285,7 +4311,7 @@ async function loadStrmFollows(){
   if(!d.ok){ el.innerHTML=''; return; }
   const items=d.data||[];
   el.innerHTML=items.length? items.map(x=>
-    '<div class="row"><span class="grow">'+esc(x.title)+' · '+x.count+' 集</span>'
+    '<div class="row"><span class="grow">'+esc(x.title)+(x.pending? ' · 待收录蹲守中' : ' · '+x.count+' 集')+'</span>'
     +'<button class="small grey" onclick="strmUnfollow(\''+esc(String(x.tmdb_id))+'\')">取消追剧</button></div>'
   ).join('') : '<div class=mut>暂无追剧,在共享池详情页点「追剧」加入</div>';
 }
