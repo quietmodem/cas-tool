@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.3"
+VERSION = "2.45.4"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -500,6 +500,8 @@ def run_gen_batch_job(jid, items, upload_back, upload_pool=False):
             slice_size = ct.cas_slice_size(size)
             whole_md5, whole_sha = hashlib.md5(), hashlib.sha256()
             pieces, buf, done = [], bytearray(), 0
+            t0 = time.time()
+            last_t, last_done, speed = t0, 0, 0.0
             with resp:
                 while True:
                     chunk = resp.read(4 * MIB)
@@ -508,6 +510,23 @@ def run_gen_batch_job(jid, items, upload_back, upload_pool=False):
                     whole_sha.update(chunk)
                     buf.extend(chunk)
                     done += len(chunk)
+                    now = time.time()
+                    if size > 0 and now - last_t >= 1:
+                        inst = (done - last_done) / (now - last_t)
+                        speed = inst if not speed else speed * 0.7 + inst * 0.3
+                        last_t, last_done = now, done
+                        msg = "已读 %s / %s" % (ct.fmt_size(done),
+                                                ct.fmt_size(size))
+                        if speed > 0:
+                            msg += " · %s" % _fmt_speed(speed)
+                            if done < size:
+                                msg += " · 剩余约 %s" % _fmt_eta(
+                                    (size - done) / speed)
+                        for st in item_status:
+                            if st["name"] == name:
+                                st["state"] = msg
+                                st["progress"] = round(done * 100 / size, 1)
+                        job_update(jid, result={"items": item_status})
                     while len(buf) >= slice_size:
                         piece = bytes(buf[:slice_size])
                         del buf[:slice_size]
@@ -2073,7 +2092,11 @@ def _upload_notify_flush():
     dup = sum(r.get("duplicated", 0) for _e, r in items)
     staged = sum(r.get("staged", 0) for _e, r in items)
     failed = sum(r.get("failed", 0) for _e, r in items)
+    names = [e.get("filename") or "" for entries, _r in items
+             for e in entries]
     lines = ["共享池上传完成:提交 %s 份 CAS" % total,
+             "\n".join(names[:10])
+             + ("\n等共 %s 份" % total if total > 10 else ""),
              "入库 %s · 重复 %s · 待处理 %s · 失败 %s"
              % (acc, dup, staged, failed)]
     shown = 0
@@ -5827,6 +5850,7 @@ async function deleteJobCas(){
     +(failed.length? '<br>'+failed.map(r=>esc(r.msg)).join('<br>') : '');
   loadJobs();
 }
+let openJobDetails=new Set();
 async function loadJobs(){
   const d = await api('/api/jobs');
   if(!d.ok) return;
@@ -5841,7 +5865,7 @@ async function loadJobs(){
     +(j.path? '<div class=kv>📁 '+esc(j.path)+'</div>':'')+
     '<div class=mut>'+esc(j.status)+(j.progress!=null? ' · '+j.progress+'%':'')+' · '+esc(j.message||'')+'</div>'+
     (j.progress!=null&&j.status==='running'? '<div class=bar><i style="width:'+j.progress+'%"></i></div>':'')+
-    (j.result&&j.result.items? '<details><summary class=mut>展开明细('+j.result.items.length+')</summary>'+j.result.items.map(x=>'<div class=mut>'+esc(x.name)+' · '+esc(x.state)+(x.b64? ' <a download="'+esc(x.name+'.cas')+'" href="data:text/plain;base64,'+x.b64+'"><button class="small green">⬇ 下载 .cas</button></a>':'')+'</div>').join('')+'</details>':'')+
+    (j.result&&j.result.items? '<details data-jid="'+j.id+'"'+(openJobDetails.has(j.id)?' open':'')+' ontoggle="if(this.open)openJobDetails.add(this.dataset.jid);else openJobDetails.delete(this.dataset.jid)"><summary class=mut>展开明细('+j.result.items.length+')</summary>'+j.result.items.map(x=>'<div class=mut>'+esc(x.name)+' · '+esc(x.state)+(x.b64? ' <a download="'+esc(x.name+'.cas')+'" href="data:text/plain;base64,'+x.b64+'"><button class="small green">⬇ 下载 .cas</button></a>':'')+'</div>').join('')+'</details>':'')+
     (j.status==='done'&&j.result? '<div class=good>生成完成'+(j.result.uploaded_to? ' · 已保存至 '+esc(j.result.uploaded_to):'')+(j.result.source_deleted? ' · 源文件已删除':'')+(j.result.cas_deleted? ' · CAS 文件已从原目录删除':'')+'</div>'+(j.result.cas_b64? '<div class=row style="margin-top:6px"><a download="'+esc((j.result.name||'file')+'.cas')+'" href="data:text/plain;base64,'+j.result.cas_b64+'"><button class="small green">⬇ 下载 .cas</button></a><button class="small" onclick="pushGenToRestore(\''+j.id+'\',this)">⬆ 推送到还原区</button></div>':''):'')+
     '</div>').join('');
   applyJobFilter();
