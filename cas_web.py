@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.6"
+VERSION = "2.45.7"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -548,7 +548,11 @@ def run_gen_batch_job(jid, items, upload_back, upload_pool=False):
                 ol_put(path + ".cas", cas_bytes)
             for st in item_status:
                 if st["name"] == name:
-                    st["state"] = "完成"
+                    elapsed = time.time() - t0
+                    st["state"] = "完成" + (
+                        " · 平均 %s · 用时 %s" % (
+                            _fmt_speed(size / elapsed), _fmt_eta(elapsed))
+                        if elapsed > 0 and size > 0 else "")
                     st["b64"] = base64.b64encode(cas_bytes).decode()
             job_update(jid, result={"items": item_status})
             return {"name": name,
