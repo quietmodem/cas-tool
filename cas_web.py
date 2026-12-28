@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.9"
+VERSION = "2.45.10"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -373,11 +373,14 @@ def _fmt_eta(sec):
 
 
 _GEN_ACTIVE = {"n": 0}
+_JOB_CANCEL = set()
 _GEN_LOCK = threading.Lock()
 
 
 def _gen_acquire(jid):
     while True:
+        if jid in _JOB_CANCEL:
+            raise RuntimeError("任务已取消")
         try:
             limit = max(1, int(load_settings().get("gen_concurrency") or 2))
         except (TypeError, ValueError):
@@ -489,6 +492,11 @@ def run_gen_batch_job(jid, items, upload_back, upload_pool=False):
 
     def one(it):
         path = it["path"]
+        if jid in _JOB_CANCEL:
+            for st in item_status:
+                if st["name"] == path.split("/")[-1]:
+                    st["state"] = "已取消"
+            return None
         # 同目录已有 .cas 直接使用,不重新生成
         try:
             parent = path.rsplit("/", 1)[0] or "/"
@@ -3468,6 +3476,9 @@ class Handler(BaseHTTPRequestHandler):
                                         "msg": str(e)[:300]})
                 deleted = sum(1 for r in results if r["ok"])
                 return self.ok({"deleted": deleted, "results": results})
+            if path == "/api/jobs/cancel":
+                _JOB_CANCEL.add(body.get("id") or "")
+                return self.ok({"cancelled": body.get("id")})
             if path == "/api/jobs/clear":
                 removed = 0
                 with JOBS_LOCK:
@@ -5880,6 +5891,8 @@ async function deleteJobCas(){
   loadJobs();
 }
 let openJobDetails=new Set();
+async function cancelJob(id){ if(!await askConfirm('取消该任务?已生成的 CAS 保留。')) return;
+  await api('/api/jobs/cancel',{id}); loadJobs(); }
 async function loadJobs(){
   const d = await api('/api/jobs');
   if(!d.ok) return;
@@ -5892,7 +5905,7 @@ async function loadJobs(){
     + d.data.map(j=>
     '<div data-kw="'+esc(j.title+' '+(j.path||''))+'" style="margin:8px 0"><div><label><input type="checkbox" class="jobchk" data-id="'+j.id+'" style="width:auto" onchange="jobCheckChanged(this)"'+(checkedJobIds.has(j.id)? ' checked':'')+'> '+esc(j.title)+'</label></div>'
     +(j.path? '<div class=kv>📁 '+esc(j.path)+'</div>':'')+
-    '<div class=mut>'+esc(j.status)+(j.progress!=null? ' · '+j.progress+'%':'')+' · '+esc(j.message||'')+'</div>'+
+    '<div class=mut>'+esc(j.status)+(j.progress!=null? ' · '+j.progress+'%':'')+' · '+esc(j.message||'')+(j.status==='running'? ' <button class="small red" onclick="cancelJob(\''+j.id+'\')">取消任务</button>':'')+'</div>'+
     (j.progress!=null&&j.status==='running'? '<div class=bar><i style="width:'+j.progress+'%"></i></div>':'')+
     (j.result&&j.result.items? '<details data-jid="'+j.id+'"'+(openJobDetails.has(j.id)?' open':'')+' ontoggle="if(this.open)openJobDetails.add(this.dataset.jid);else openJobDetails.delete(this.dataset.jid)"><summary class=mut>展开明细('+j.result.items.length+')</summary>'+j.result.items.map(x=>'<div class=mut>'+esc(x.path||x.name)+'<br>'+esc(x.state)+(x.uploaded_to? '<br><span class=good>已保存至 '+esc(x.uploaded_to)+'</span>':'')+(x.b64? ' <a download="'+esc(x.name+'.cas')+'" href="data:text/plain;base64,'+x.b64+'"><button class="small green">⬇ 下载 .cas</button></a>':'')+'</div>').join('')+'</details>':'')+
     (j.result&&j.result.pool_upload? '<div class=good>共享池上传:入库 '+(j.result.pool_upload.accepted||0)+' · 重复 '+(j.result.pool_upload.duplicated||0)+' · 待处理 '+(j.result.pool_upload.staged||0)+' · 失败 '+(j.result.pool_upload.failed||0)+'</div>':'')+
