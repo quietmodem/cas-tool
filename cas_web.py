@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.43.7"
+VERSION = "2.43.8"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1904,12 +1904,18 @@ def pool_upload(items, is_remux=None):
     token_tg = s.get("tg_bot_token") or ""
     allow = s.get("tg_allow_id") or ""
     if token_tg and allow:
-        lines = ["共享池上传完成:提交 %s 份 CAS" % len(entries)]
-        for k in ("accepted", "created", "success", "ok_count",
-                  "duplicates", "duplicate", "rejected", "failed",
-                  "skipped", "message", "msg"):
-            if result.get(k) not in (None, "", 0):
-                lines.append("%s: %s" % (k, result[k]))
+        lines = ["共享池上传完成:提交 %s 份 CAS" % len(entries),
+                 "入库 %s · 重复 %s · 待处理 %s · 失败 %s" % (
+                     result.get("accepted", 0), result.get("duplicated", 0),
+                     result.get("staged", 0), result.get("failed", 0))]
+        for d in result.get("details") or []:
+            if isinstance(d, dict) and d.get("status") != "accepted":
+                idx = d.get("index")
+                fname = (entries[idx].get("filename")
+                         if isinstance(idx, int) and idx < len(entries)
+                         else "")
+                lines.append("%s:%s(%s)" % (fname or idx, d.get("status"),
+                                            d.get("reason") or ""))
         tg_send(token_tg, allow, "\n".join(lines))
     return result
 
