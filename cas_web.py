@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.43.0"
+VERSION = "2.43.1"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1843,7 +1843,7 @@ def pool_upload(items, is_remux=None):
     if not entries:
         raise ValueError("没有可上传的 CAS")
     login = _pool_web_call("POST", "/auth/login",
-                           {"username": user, "password": pw})
+                           {"name": user, "password": pw})
     token = str((login or {}).get("token") or "")
     resp = _pool_web_call("POST", "/sync/entries",
                           {"entries": entries}, token)
