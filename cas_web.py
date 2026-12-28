@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.42.1"
+VERSION = "2.43.0"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -372,7 +372,7 @@ def _fmt_eta(sec):
     return "%d 秒" % sec
 
 
-def _run_gen(jid, size, opener, name, uploader):
+def _run_gen(jid, size, opener, name, uploader, upload_pool=False):
     """流式读取一遍算完 md5/逐片 md5/sha256,生成双填 .cas。
     opener() 返回可 read 的响应;uploader(cas_bytes) 可选,返回上传到的位置。"""
     try:
@@ -434,6 +434,10 @@ def _run_gen(jid, size, opener, name, uploader):
         if uploader:
             job_update(jid, message="正在将CAS文件保存至同目录 ...")
             result["uploaded_to"] = uploader(cas_bytes)
+        if upload_pool:
+            job_update(jid, message="正在上传到共享池 ...")
+            result["pool_upload"] = pool_upload(
+                [{"b64": result["cas_b64"], "name": name + ".cas"}])
         elapsed = time.time() - t0
         msg = "完成"
         if elapsed > 0 and done > 0:
@@ -444,18 +448,18 @@ def _run_gen(jid, size, opener, name, uploader):
         job_update(jid, status="error", message=str(e)[:300])
 
 
-def run_gen_job(jid, ol_path, size, upload_back):
+def run_gen_job(jid, ol_path, size, upload_back, upload_pool=False):
     name = ol_path.rstrip("/").split("/")[-1]
     up = None
     if upload_back:
         def up(cas_bytes):
             ol_put(ol_path + ".cas", cas_bytes)
             return ol_path + ".cas"
-    _run_gen(jid, size, lambda: ol_download_iter(ol_path), name, up)
+    _run_gen(jid, size, lambda: ol_download_iter(ol_path), name, up, upload_pool)
 
 
 def run_gen_job139(jid, file_id, name, size, parent="/", upload_back=True,
-                   overwrite=False):
+                   overwrite=False, upload_pool=False):
     up = None
     if upload_back and parent:
         def up(cas_bytes):
@@ -465,7 +469,7 @@ def run_gen_job139(jid, file_id, name, size, parent="/", upload_back=True,
                         ct.trash_139(m139_basic(), it["id"])
             ct.upload_139_bytes(m139_basic(), parent, name + ".cas", cas_bytes)
             return "移动云盘:" + name + ".cas(同目录)"
-    _run_gen(jid, size, lambda: m139_download_iter(file_id), name, up)
+    _run_gen(jid, size, lambda: m139_download_iter(file_id), name, up, upload_pool)
 
 
 # ---------------------------------------------------------------------------
@@ -3148,7 +3152,8 @@ class Handler(BaseHTTPRequestHandler):
                 threading.Thread(target=run_gen_job139,
                                  args=(jid, fid, gname, gsize, parent,
                                        bool(body.get("upload_back", True)),
-                                       bool(body.get("overwrite"))),
+                                       bool(body.get("overwrite")),
+                                       bool(body.get("upload_pool"))),
                                  daemon=True).start()
                 return self.ok({"job_id": jid})
             if path == "/api/jobs/delete-source":
@@ -3270,7 +3275,7 @@ class Handler(BaseHTTPRequestHandler):
         jid = job_new("gen", "生成 cas: " + path, path,
                       {"type": "ol", "path": path, "dir": parent, "name": name})
         t = threading.Thread(target=run_gen_job,
-                             args=(jid, path, size, bool(body.get("upload_back"))),
+                             args=(jid, path, size, bool(body.get("upload_back")), bool(body.get("upload_pool"))),
                              daemon=True)
         t.start()
         return self.ok({"job_id": jid})
@@ -3567,7 +3572,7 @@ button:disabled{opacity:.35}
 <div class="row"><span class="grow crumbs" id="curpath" style="padding-top:0">/</span>
 <button class="small grey" onclick="loadList()">刷新</button></div>
 <div class="row"><input id="genfilter" class="grow" placeholder="筛选本层文件或文件夹…" oninput="renderGenEntries()"></div>
-<div class="row"><button class="small grey" onclick="genCheckAll(true)">全选</button><button class="small grey" onclick="genCheckAll(false)">全不选</button><button class="small green" id="genbatchbtn" onclick="batchGenOl()">批量生成 CAS</button></div>
+<div class="row"><button class="small grey" onclick="genCheckAll(true)">全选</button><button class="small grey" onclick="genCheckAll(false)">全不选</button><button class="small green" id="genbatchbtn" onclick="batchGenOl()">批量生成 CAS</button><button class="small poolupbtn" onclick="batchGenOl(true)" style="display:none">生成并上传共享池</button></div>
 <label class="mut"><input type="checkbox" id="upback" style="width:auto" checked> 生成后,CAS文件保存至同目录</label>
 <div id="entries"></div>
 <div class="row"><button class="small grey" onclick="goUp()">⬆ 上级</button><button class="small grey" onclick="genMkdir('189')">＋ 新建目录</button></div></div>
@@ -3575,7 +3580,7 @@ button:disabled{opacity:.35}
 <div class="row"><span class="grow crumbs" id="m139crumbs" style="padding-top:0">移动云盘</span>
 <button class="small grey" onclick="loadM139()">刷新</button></div>
 <div class="row"><input id="genfilter139" class="grow" placeholder="筛选本层文件或文件夹…" oninput="renderM139Entries()"></div>
-<div class="row"><button class="small grey" onclick="genCheckAll139(true)">全选</button><button class="small grey" onclick="genCheckAll139(false)">全不选</button><button class="small green" id="genbatchbtn139" onclick="batchGen139()">批量生成 CAS</button></div>
+<div class="row"><button class="small grey" onclick="genCheckAll139(true)">全选</button><button class="small grey" onclick="genCheckAll139(false)">全不选</button><button class="small green" id="genbatchbtn139" onclick="batchGen139()">批量生成 CAS</button><button class="small poolupbtn" onclick="batchGen139(true)" style="display:none">生成并上传共享池</button></div>
 <label class="mut"><input type="checkbox" id="upback139" style="width:auto" checked> 生成后,CAS文件保存至同目录</label>
 <div id="m139entries"></div>
 <div class="row"><button class="small grey" onclick="m139UpBtn()">⬆ 上级</button><button class="small grey" onclick="genMkdir('139')">＋ 新建目录</button></div></div>
@@ -5316,7 +5321,7 @@ function genCheckAll139(v){
   });
   renderM139Entries();
 }
-async function batchGen139(){
+async function batchGen139(uploadPool){
   const cur=m139Stack[m139Stack.length-1];
   if(!cur){ alert('请先进入一个目录'); return; }
   const files=m139Items.filter(e=>!e.is_dir && genSel139.has(e.id));
@@ -5330,7 +5335,7 @@ async function batchGen139(){
   for(const e of files){
     const keep = up && (ow || !withCas.includes(e));
     const d=await api('/api/m139/gen',{file_id:e.id, name:e.name, size:e.size,
-      parent:cur.id, upload_back:keep, overwrite:keep && ow,
+      parent:cur.id, upload_back:keep, overwrite:keep && ow, upload_pool:!!uploadPool,
       path:m139Stack.map(c=>c.name).join('/')+'/'+e.name});
     if(d.ok) n++;
   }
@@ -5428,7 +5433,7 @@ function genCheckAll(v){
   });
   renderGenEntries();
 }
-async function batchGenOl(){
+async function batchGenOl(uploadPool){
   const files=curEntries.filter(e=>!e.is_dir && genSel.has((curPath==='/'?'':curPath)+'/'+e.name));
   if(!files.length){ alert('请先勾选要生成 CAS 的文件'); return; }
   let up=$('upback').checked, ow=true;
@@ -5439,7 +5444,7 @@ async function batchGenOl(){
   let n=0;
   for(const e of files){
     const p=(curPath==='/'?'':curPath)+'/'+e.name;
-    const d=await api('/api/gen',{path:p, size:e.size, upload_back: up && (ow || !withCas.includes(e))});
+    const d=await api('/api/gen',{path:p, size:e.size, upload_back: up && (ow || !withCas.includes(e)), upload_pool:!!uploadPool});
     if(d.ok) n++;
   }
   genSel.clear(); renderGenEntries();
