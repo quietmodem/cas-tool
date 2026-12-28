@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.43.1"
+VERSION = "2.43.2"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1808,21 +1808,22 @@ def pool_account_name():
     return name
 
 
-def _pool_web_call(method, path, body=None, token=""):
+def _pool_web_call(method, path, body=None, cookie=""):
     base, _cid = _pool_cfg()
     headers = {"Content-Type": "application/json",
                "X-Requested-With": "XMLHttpRequest"}
-    if token:
-        headers["Authorization"] = "Bearer " + token
-    status, _h, raw = _pool_http(method, base + "/web-api/v1" + path,
-                                 headers, json.dumps(body).encode()
-                                 if body is not None else None)
+    if cookie:
+        headers["Cookie"] = cookie
+    status, resp_headers, raw = _pool_http(
+        method, base + "/web-api/v1" + path, headers,
+        json.dumps(body).encode() if body is not None else None)
     if status >= 400:
         raise ValueError(_pool_err_text(status, raw))
     try:
-        return json.loads(raw.decode("utf-8", "replace"))
+        data = json.loads(raw.decode("utf-8", "replace"))
     except Exception:  # noqa: BLE001
-        return {}
+        data = {}
+    return data, resp_headers.get("set-cookie") or ""
 
 
 def pool_upload(items, is_remux=None):
@@ -1842,11 +1843,15 @@ def pool_upload(items, is_remux=None):
                         "is_remux": is_remux})
     if not entries:
         raise ValueError("没有可上传的 CAS")
-    login = _pool_web_call("POST", "/auth/login",
-                           {"name": user, "password": pw})
-    token = str((login or {}).get("token") or "")
-    resp = _pool_web_call("POST", "/sync/entries",
-                          {"entries": entries}, token)
+    _login, set_cookie = _pool_web_call(
+        "POST", "/auth/login", {"name": user, "password": pw})
+    cookie = "; ".join(p.split(";")[0].strip()
+                        for p in set_cookie.split(", ")
+                        if "=" in p.split(";")[0])
+    if not cookie:
+        raise ValueError("共享池登录未返回会话,请检查账号密码")
+    resp, _sc = _pool_web_call("POST", "/sync/entries",
+                               {"entries": entries}, cookie)
     result = resp if isinstance(resp, dict) else {"raw": resp}
     token_tg = s.get("tg_bot_token") or ""
     allow = s.get("tg_allow_id") or ""
