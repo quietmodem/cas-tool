@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.44.0"
+VERSION = "2.44.1"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1930,23 +1930,59 @@ def pool_upload(items, is_remux=None):
         resp = _pool_web_call(opener, "/sync/entries",
                               {"entries": entries})
     result = resp if isinstance(resp, dict) else {"raw": resp}
+    _upload_notify(entries, result)
+    return result
+
+
+_UPLOAD_PENDING = {"items": [], "timer": None}
+_UPLOAD_LOCK = threading.Lock()
+
+
+def _upload_notify(entries, result):
+    """上传结果聚合:60 秒内多次上传合并一条 TG,避免批量刷屏。"""
+    with _UPLOAD_LOCK:
+        _UPLOAD_PENDING["items"].append((entries, result))
+        if _UPLOAD_PENDING["timer"] is not None:
+            _UPLOAD_PENDING["timer"].cancel()
+        t = threading.Timer(60, _upload_notify_flush)
+        t.daemon = True
+        _UPLOAD_PENDING["timer"] = t
+        t.start()
+
+
+def _upload_notify_flush():
+    with _UPLOAD_LOCK:
+        items = _UPLOAD_PENDING["items"]
+        _UPLOAD_PENDING["items"] = []
+        _UPLOAD_PENDING["timer"] = None
+    if not items:
+        return
+    s = load_settings()
     token_tg = s.get("tg_bot_token") or ""
     allow = s.get("tg_allow_id") or ""
-    if token_tg and allow:
-        lines = ["共享池上传完成:提交 %s 份 CAS" % len(entries),
-                 "入库 %s · 重复 %s · 待处理 %s · 失败 %s" % (
-                     result.get("accepted", 0), result.get("duplicated", 0),
-                     result.get("staged", 0), result.get("failed", 0))]
+    if not token_tg or not allow:
+        return
+    total = sum(len(e) for e, _r in items)
+    acc = sum(r.get("accepted", 0) for _e, r in items)
+    dup = sum(r.get("duplicated", 0) for _e, r in items)
+    staged = sum(r.get("staged", 0) for _e, r in items)
+    failed = sum(r.get("failed", 0) for _e, r in items)
+    lines = ["共享池上传完成:提交 %s 份 CAS" % total,
+             "入库 %s · 重复 %s · 待处理 %s · 失败 %s"
+             % (acc, dup, staged, failed)]
+    shown = 0
+    for entries, result in items:
         for d in result.get("details") or []:
-            if isinstance(d, dict) and d.get("status") != "accepted":
+            if isinstance(d, dict) and d.get("status") not in (
+                    "accepted", "duplicated") and shown < 20:
                 idx = d.get("index")
                 fname = (entries[idx].get("filename")
                          if isinstance(idx, int) and idx < len(entries)
                          else "")
                 lines.append("%s:%s(%s)" % (fname or idx, d.get("status"),
                                             d.get("reason") or ""))
-        tg_send(token_tg, allow, "\n".join(lines))
-    return result
+                shown += 1
+    tg_send(token_tg, allow, "\n".join(lines))
 
 
 def pool_disconnect():
