@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.43.8"
+VERSION = "2.44.0"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -372,9 +372,33 @@ def _fmt_eta(sec):
     return "%d 秒" % sec
 
 
+_GEN_ACTIVE = {"n": 0}
+_GEN_LOCK = threading.Lock()
+
+
+def _gen_acquire(jid):
+    while True:
+        try:
+            limit = max(1, int(load_settings().get("gen_concurrency") or 2))
+        except (TypeError, ValueError):
+            limit = 2
+        with _GEN_LOCK:
+            if _GEN_ACTIVE["n"] < limit:
+                _GEN_ACTIVE["n"] += 1
+                return
+        job_update(jid, message="排队等待生成(并发上限 %s)..." % limit)
+        time.sleep(3)
+
+
+def _gen_release():
+    with _GEN_LOCK:
+        _GEN_ACTIVE["n"] = max(0, _GEN_ACTIVE["n"] - 1)
+
+
 def _run_gen(jid, size, opener, name, uploader, upload_pool=False):
     """流式读取一遍算完 md5/逐片 md5/sha256,生成双填 .cas。
     opener() 返回可 read 的响应;uploader(cas_bytes) 可选,返回上传到的位置。"""
+    _gen_acquire(jid)
     try:
         job_update(jid, message="连接数据源 ...")
         resp = opener()
@@ -446,6 +470,8 @@ def _run_gen(jid, size, opener, name, uploader, upload_pool=False):
         job_update(jid, status="done", progress=100, message=msg, result=result)
     except Exception as e:  # noqa: BLE001
         job_update(jid, status="error", message=str(e)[:300])
+    finally:
+        _gen_release()
 
 
 def run_gen_job(jid, ol_path, size, upload_back, upload_pool=False):
@@ -880,7 +906,8 @@ SETTINGS_KEYS = ("tianyi_home", "mobile_home", "openlist_url", "openlist_token",
                  "pool_account", "pool_username", "pool_password", "pool_web_cookie",
                  "strm_dir", "strm_temp_dir", "strm_base_url", "strm_token",
                  "strm_temp_keep_days", "strm_check_cron", "strm_antiprobe",
-                 "strm_prefetch_batch", "strm_prefetch_interval", "api_token")
+                 "strm_prefetch_batch", "strm_prefetch_interval", "api_token",
+                 "gen_concurrency")
 PATH_KEYS = ("tianyi_paths", "mobile_paths")
 
 
@@ -1034,7 +1061,8 @@ def update_settings(body):
                 raise ValueError("中转目录保留天数须为不小于 0 的整数")
         cur["strm_temp_keep_days"] = v
     for _k, _label in (("strm_prefetch_batch", "预取每批集数"),
-                       ("strm_prefetch_interval", "预取间隔分钟")):
+                       ("strm_prefetch_interval", "预取间隔分钟"),
+                       ("gen_concurrency", "生成 CAS 并发数")):
         if _k in body:
             v = str(body.get(_k) or "").strip()
             if v:
@@ -1188,6 +1216,7 @@ def public_settings(s=None):
             "strm_token_set": bool(s.get("strm_token")),
             "strm_temp_keep_days": s.get("strm_temp_keep_days") or "30",
             "strm_prefetch_batch": s.get("strm_prefetch_batch") or "3",
+            "gen_concurrency": s.get("gen_concurrency") or "2",
             "strm_prefetch_interval": s.get("strm_prefetch_interval") or "5",
             "strm_check_cron": s.get("strm_check_cron") or "0 4 * * *",
             "strm_antiprobe": s.get("strm_antiprobe") == "1",
@@ -3810,6 +3839,8 @@ button:disabled{opacity:.35}
 <input id="cfgstrmcron" placeholder="0 4 * * *">
 <label class="mut">中转目录保留天数(超期自动删除,0 = 不清理)</label>
 <input id="cfgstrmkeep" type="number" min="0" placeholder="30">
+<label class="mut">生成 CAS 并发数(同时生成几集,其余排队,防网盘风控)</label>
+<input id="cfggenconc" type="number" min="1" placeholder="2">
 <label class="mut">CAS 预取(剧集生成 STRM 后后台慢慢领 CAS 归档,防共享池失效)</label>
 <div class="row"><span class="mut">每批</span><input id="cfgstrmpfbatch" type="number" min="1" placeholder="3" style="width:70px">
 <span class="mut">集,间隔</span><input id="cfgstrmpfinterval" type="number" min="1" placeholder="5" style="width:70px">
@@ -4837,6 +4868,7 @@ async function loadSettings(){
   $('cfgstrmcron').value=SETTINGS.strm_check_cron||'0 4 * * *';
   $('cfgstrmkeep').value=SETTINGS.strm_temp_keep_days||'30';
   $('cfgstrmpfbatch').value=SETTINGS.strm_prefetch_batch||'3';
+  if($('cfggenconc')) $('cfggenconc').value=SETTINGS.gen_concurrency||'2';
   $('cfgstrmpfinterval').value=SETTINGS.strm_prefetch_interval||'5';
   $('strmtokenstate').textContent=SETTINGS.strm_token_set? '解析令牌已生成' : '解析令牌未生成(首次生成 STRM 时自动创建)';
   $('tabbtn-pool').style.display = SETTINGS.pool_authorized? '' : 'none';
@@ -4878,6 +4910,7 @@ async function saveSettings(){
     strm_check_cron:$('cfgstrmcron').value.trim(),
     strm_temp_keep_days:$('cfgstrmkeep').value.trim(),
     strm_prefetch_batch:$('cfgstrmpfbatch').value.trim(),
+    gen_concurrency:$('cfggenconc')?$('cfggenconc').value.trim():'',
     strm_prefetch_interval:$('cfgstrmpfinterval').value.trim(),
     clear_cas139_pass:$('cfgpassclear').checked, clear_cas139_mail_cookies:$('cfgcookclear').checked};
   const d = await api('/api/settings', body);
