@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.0"
+VERSION = "2.45.1"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -537,7 +537,9 @@ def run_gen_batch_job(jid, items, upload_back, upload_pool=False):
             except Exception as e:  # noqa: BLE001
                 failed.append("%s: %s" % (it["path"].split("/")[-1],
                                           str(e)[:120]))
-    result = {"count": len(done_items), "failed": failed}
+    result = {"count": len(done_items), "failed": failed,
+              "name": done_items[0]["name"] if len(done_items) == 1 else "",
+              "cas_b64": done_items[0]["b64"] if len(done_items) == 1 else ""}
     if upload_pool and done_items:
         job_update(jid, message="正在打包上传共享池(%s 份)..." % len(done_items))
         try:
@@ -3416,7 +3418,9 @@ class Handler(BaseHTTPRequestHandler):
                          if str(i.get("path") or "").startswith("/")]
                 if not items:
                     return self.fail("没有可生成的文件")
-                jid = job_new("genbatch", "批量生成 %s 个文件" % len(items), "", {})
+                title = ("生成 cas: " + items[0]["path"]) if len(items) == 1 else \
+                    "批量生成 %s 个文件" % len(items)
+                jid = job_new("genbatch", title, "", {})
                 threading.Thread(
                     target=run_gen_batch_job,
                     args=(jid, items, bool(body.get("upload_back")),
