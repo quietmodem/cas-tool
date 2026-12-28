@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.43.4"
+VERSION = "2.43.5"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1808,26 +1808,48 @@ def pool_account_name():
     return name
 
 
-def _pool_web_call(method, path, body=None, cookie=""):
+def _pool_web_session():
+    """带 CookieJar 的 opener,预载本地保存的会话。"""
+    import http.cookiejar
+    jar = http.cookiejar.CookieJar()
+    saved = (load_settings().get("pool_web_cookie") or "").strip()
     base, _cid = _pool_cfg()
-    headers = {"Content-Type": "application/json",
-               "X-Requested-With": "XMLHttpRequest"}
-    if cookie:
-        headers["Cookie"] = cookie
-    status, resp_headers, raw = _pool_http(
-        method, base + "/web-api/v1" + path, headers,
-        json.dumps(body).encode() if body is not None else None)
-    if status >= 400:
-        raise ValueError(_pool_err_text(status, raw))
+    host = urllib.parse.urlparse(base).hostname or ""
+    for pair in saved.split("; "):
+        if "=" in pair:
+            k, v = pair.split("=", 1)
+            jar.set_cookie(http.cookiejar.Cookie(
+                0, k.strip(), v.strip(), None, False, host, True,
+                host.startswith("."), "/", True, False, None, False,
+                None, None, {}))
+    return jar, urllib.request.build_opener(
+        urllib.request.HTTPCookieProcessor(jar))
+
+
+def _pool_web_call(opener, path, body):
+    base, _cid = _pool_cfg()
+    req = urllib.request.Request(
+        base + "/web-api/v1" + path,
+        data=json.dumps(body).encode(), method="POST")
+    req.add_header("User-Agent", "cas-tool/" + VERSION)
+    req.add_header("Content-Type", "application/json")
+    req.add_header("X-Requested-With", "XMLHttpRequest")
     try:
-        data = json.loads(raw.decode("utf-8", "replace"))
+        with opener.open(req, timeout=30) as r:
+            raw = r.read()
+    except urllib.error.HTTPError as e:
+        raise ValueError(_pool_err_text(e.code, e.read()))
+    except Exception as e:  # noqa: BLE001
+        raise ValueError("连接共享池失败: %s" % e)
+    try:
+        return json.loads(raw.decode("utf-8", "replace"))
     except Exception:  # noqa: BLE001
-        data = {}
-    return data, resp_headers.get("set-cookie") or ""
+        return {}
 
 
 def pool_upload(items, is_remux=None):
-    """网页账号登录后批量提交 CAS 到共享池,结果 TG 推送。"""
+    """网页账号登录后批量提交 CAS 到共享池,结果 TG 推送。
+    会话保存在本地复用,失效才重新登录。"""
     s = load_settings()
     user = (s.get("pool_username") or "").strip()
     pw = s.get("pool_password") or ""
@@ -1843,28 +1865,29 @@ def pool_upload(items, is_remux=None):
                         "is_remux": is_remux})
     if not entries:
         raise ValueError("没有可上传的 CAS")
-    def _login():
-        _d, set_cookie = _pool_web_call(
-            "POST", "/auth/login", {"name": user, "password": pw})
-        cookie = "; ".join(p.split(";")[0].strip()
-                            for p in set_cookie.split(", ")
-                            if "=" in p.split(";")[0])
+    jar, opener = _pool_web_session()
+
+    def _login_and_save():
+        _pool_web_call(opener, "/auth/login",
+                       {"name": user, "password": pw})
+        cookie = "; ".join("%s=%s" % (c.name, c.value) for c in jar)
         if not cookie:
             raise ValueError("共享池登录未返回会话,请检查账号密码")
         s2 = load_settings()
         s2["pool_web_cookie"] = cookie
         store_settings(s2)
-        return cookie
 
-    cookie = (s.get("pool_web_cookie") or "").strip() or _login()
+    if not list(jar):
+        _login_and_save()
     try:
-        resp, _sc = _pool_web_call("POST", "/sync/entries",
-                                   {"entries": entries}, cookie)
+        resp = _pool_web_call(opener, "/sync/entries",
+                              {"entries": entries})
     except ValueError as e:
         if "authentication" not in str(e).lower() and "401" not in str(e):
             raise
-        resp, _sc = _pool_web_call("POST", "/sync/entries",
-                                   {"entries": entries}, _login())
+        _login_and_save()
+        resp = _pool_web_call(opener, "/sync/entries",
+                              {"entries": entries})
     result = resp if isinstance(resp, dict) else {"raw": resp}
     token_tg = s.get("tg_bot_token") or ""
     allow = s.get("tg_allow_id") or ""
