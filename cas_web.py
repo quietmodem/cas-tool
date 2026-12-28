@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.10"
+VERSION = "2.45.11"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -3594,14 +3594,14 @@ class Handler(BaseHTTPRequestHandler):
         found = []
 
         def walk(dirpath, depth):
-            if len(found) >= 300:
+            if len(found) >= 5000:
                 return
             try:
                 entries = ol_list(dirpath, refresh=True)
             except Exception:  # noqa: BLE001
                 return
             for e in entries:
-                if len(found) >= 300:
+                if len(found) >= 5000:
                     break
                 p = (dirpath.rstrip("/") + "/" + e["name"]) if dirpath != "/" else "/" + e["name"]
                 if e.get("is_dir"):
@@ -3636,14 +3636,14 @@ class Handler(BaseHTTPRequestHandler):
         found = []
 
         def walk(fid, disp, depth):
-            if len(found) >= 300:
+            if len(found) >= 5000:
                 return
             try:
                 entries = ct.list_139_files(basic, fid)
             except Exception:  # noqa: BLE001
                 return
             for e in entries:
-                if len(found) >= 300:
+                if len(found) >= 5000:
                     break
                 if e.get("is_dir"):
                     if recursive and depth < 6:
