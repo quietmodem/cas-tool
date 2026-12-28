@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.44.1"
+VERSION = "2.45.0"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -472,6 +472,93 @@ def _run_gen(jid, size, opener, name, uploader, upload_pool=False):
         job_update(jid, status="error", message=str(e)[:300])
     finally:
         _gen_release()
+
+
+def run_gen_batch_job(jid, items, upload_back, upload_pool=False):
+    """一个任务:全部生成 CAS 后,打包一次上传共享池,TG 只通知一次。"""
+    from concurrent.futures import ThreadPoolExecutor
+    try:
+        limit = max(1, int(load_settings().get("gen_concurrency") or 2))
+    except (TypeError, ValueError):
+        limit = 2
+    done_items, failed = [], []
+
+    def one(it):
+        path = it["path"]
+        name = path.rstrip("/").split("/")[-1]
+        _gen_acquire(jid)
+        try:
+            resp = ol_download_iter(path)
+            size = int(it.get("size") or 0)
+            slice_size = ct.cas_slice_size(size)
+            whole_md5, whole_sha = hashlib.md5(), hashlib.sha256()
+            pieces, buf, done = [], bytearray(), 0
+            with resp:
+                while True:
+                    chunk = resp.read(4 * MIB)
+                    if not chunk:
+                        break
+                    whole_sha.update(chunk)
+                    buf.extend(chunk)
+                    done += len(chunk)
+                    while len(buf) >= slice_size:
+                        piece = bytes(buf[:slice_size])
+                        del buf[:slice_size]
+                        pieces.append(hashlib.md5(piece).hexdigest().upper())
+                        whole_md5.update(piece)
+            if buf:
+                piece = bytes(buf)
+                pieces.append(hashlib.md5(piece).hexdigest().upper())
+                whole_md5.update(piece)
+            if done != size:
+                raise RuntimeError("字节数不符 %d/%d" % (done, size))
+            file_md5 = whole_md5.hexdigest().upper()
+            cas_bytes = ct.encode_cas({
+                "name": name, "size": size, "md5": file_md5,
+                "sliceMd5": ct.slice_md5_from_pieces(pieces, file_md5),
+                "sha256": whole_sha.hexdigest(), "recover_pass": "",
+                "create_time": str(int(time.time()))})
+            if upload_back:
+                ol_put(path + ".cas", cas_bytes)
+            return {"name": name,
+                    "b64": base64.b64encode(cas_bytes).decode()}
+        finally:
+            _gen_release()
+
+    job_update(jid, message="批量生成 %s 个文件(并发 %s)..." % (len(items), limit))
+    with ThreadPoolExecutor(max_workers=limit) as ex:
+        for it, fut in [(it, ex.submit(one, it)) for it in items]:
+            try:
+                done_items.append(fut.result())
+                job_update(jid, progress=round(
+                    (len(done_items) + len(failed)) * 100 / len(items), 1),
+                    message="已生成 %s/%s" % (len(done_items) + len(failed),
+                                              len(items)))
+            except Exception as e:  # noqa: BLE001
+                failed.append("%s: %s" % (it["path"].split("/")[-1],
+                                          str(e)[:120]))
+    result = {"count": len(done_items), "failed": failed}
+    if upload_pool and done_items:
+        job_update(jid, message="正在打包上传共享池(%s 份)..." % len(done_items))
+        try:
+            result["pool_upload"] = pool_upload(
+                [{"b64": d["b64"], "name": d["name"] + ".cas"}
+                 for d in done_items])
+        except Exception as e:  # noqa: BLE001
+            result["pool_upload_error"] = str(e)[:200]
+            s = load_settings()
+            if s.get("tg_bot_token") and s.get("tg_allow_id"):
+                tg_send(s["tg_bot_token"], s["tg_allow_id"],
+                        "共享池批量上传失败:%s" % str(e)[:200])
+    if failed:
+        s = load_settings()
+        if s.get("tg_bot_token") and s.get("tg_allow_id"):
+            tg_send(s["tg_bot_token"], s["tg_allow_id"],
+                    "批量生成 CAS 有 %s 个失败:\n%s"
+                    % (len(failed), "\n".join(failed[:20])))
+    job_update(jid, status="done" if not failed else "error", progress=100,
+               message="完成 · 生成 %s · 失败 %s" % (len(done_items), len(failed)),
+               result=result)
 
 
 def run_gen_job(jid, ol_path, size, upload_back, upload_pool=False):
@@ -3324,6 +3411,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self.ok({"removed": removed})
             if path == "/api/gen":
                 return self.api_gen(body)
+            if path == "/api/gen/batch":
+                items = [i for i in (body.get("items") or [])
+                         if str(i.get("path") or "").startswith("/")]
+                if not items:
+                    return self.fail("没有可生成的文件")
+                jid = job_new("genbatch", "批量生成 %s 个文件" % len(items), "", {})
+                threading.Thread(
+                    target=run_gen_batch_job,
+                    args=(jid, items, bool(body.get("upload_back")),
+                          bool(body.get("upload_pool"))),
+                    daemon=True).start()
+                return self.ok({"job_id": jid, "count": len(items)})
             if path == "/api/restore139":
                 cas_bytes = base64.b64decode(body.get("cas_b64", ""))
                 parent = str(body.get("parent") or "").strip() or "/"
@@ -5569,14 +5668,10 @@ async function batchGenOl(uploadPool){
   if(up && withCas.length){
     ow=confirm('所选 '+files.length+' 个文件中有 '+withCas.length+' 个已有同名 .cas。\n确定=覆盖保存;取消=这 '+withCas.length+' 个只生成、不保存至同目录');
   }
-  let n=0;
-  for(const e of files){
-    const p=(curPath==='/'?'':curPath)+'/'+e.name;
-    const d=await api('/api/gen',{path:p, size:e.size, upload_back: up && (ow || !withCas.includes(e)), upload_pool:!!uploadPool});
-    if(d.ok) n++;
-  }
+  const items=files.map(e=>({path:(curPath==='/'?'':curPath)+'/'+e.name, size:e.size}));
+  const d=await api('/api/gen/batch',{items:items, upload_back:up, upload_pool:!!uploadPool});
   genSel.clear(); renderGenEntries();
-  alert('已开始批量生成 '+n+' 个任务,进度见「任务」区');
+  alert(d.ok? '已开始批量任务 '+items.length+' 个文件,进度见「任务」区' : '启动失败:'+d.msg);
   loadJobs();
 }
 const genResults={};
