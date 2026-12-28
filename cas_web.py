@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.4"
+VERSION = "2.45.5"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -2094,9 +2094,12 @@ def _upload_notify_flush():
     failed = sum(r.get("failed", 0) for _e, r in items)
     names = [e.get("filename") or "" for entries, _r in items
              for e in entries]
-    lines = ["共享池上传完成:提交 %s 份 CAS" % total,
-             "\n".join(names[:10])
-             + ("\n等共 %s 份" % total if total > 10 else ""),
+    title = names[0] if names else ""
+    if len(names) > 1:
+        import os.path as _osp
+        title = _osp.commonprefix(names).rstrip(" ._-SE0123456789") or title
+    lines = ["共享池上传完成:%s" % title,
+             "提交 %s 份 CAS" % total,
              "入库 %s · 重复 %s · 待处理 %s · 失败 %s"
              % (acc, dup, staged, failed)]
     shown = 0
