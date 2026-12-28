@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.40.0"
+VERSION = "2.41.0"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1498,6 +1498,8 @@ def _pool_norm_item(base, x):
             "episode_count": _pool_pick(x, ("with_source", "episodes_with_source",
                                             "episodesWithSource", "episode_count",
                                             "total_episodes")),
+            "is_completed": bool(x.get("is_completed")),
+            "gap": x.get("gap"),
             "in_pool": x.get("in_pool", True)}
 
 
@@ -2211,7 +2213,21 @@ def strm_follow_check_once(host=""):
             continue
         item["count"] = count
         item["last_check"] = int(time.time())
+        # 已完结且集数齐全:移出追剧列表
+        if (item.get("media_type") == "tv" and count > 0
+                and not item.get("pending")):
+            try:
+                meta = (pool_series(item["tmdb_id"], "tv", "")
+                        .get("meta") or {})
+                if meta.get("is_completed") and not meta.get("gap"):
+                    item["_done"] = True
+                    updates.append({"title": item.get("title"),
+                                    "old": count, "new": count,
+                                    "completed": True})
+            except Exception:  # noqa: BLE001
+                pass
         time.sleep(2)
+    items = [x for x in items if not x.pop("_done", False)]
     with _STRM_FOLLOW_LOCK:
         _strm_follows_save(items)
     if updates:
@@ -2221,6 +2237,9 @@ def strm_follow_check_once(host=""):
             for u in updates:
                 try:
                     tg_send(token, allow,
+                            ("追剧完结:《%s》共 %s 集已齐,已移出追剧列表"
+                             % (u.get("title"), u.get("new")))
+                            if u.get("completed") else
                             ("蹲守收录:《%s》已收录,STRM 已生成(%s 集)"
                              % (u.get("title"), u.get("new"))) if u.get("pending")
                             else "追剧更新:《%s》%s → %s 集,STRM 已更新"
