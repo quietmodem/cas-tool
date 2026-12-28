@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.7"
+VERSION = "2.45.8"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -482,7 +482,8 @@ def run_gen_batch_job(jid, items, upload_back, upload_pool=False):
     except (TypeError, ValueError):
         limit = 2
     done_items, failed = [], []
-    item_status = [{"name": it["path"].split("/")[-1], "state": "排队"}
+    item_status = [{"name": it["path"].split("/")[-1], "path": it["path"],
+                    "state": "排队"}
                    for it in items]
     job_update(jid, result={"items": item_status})
 
@@ -546,6 +547,9 @@ def run_gen_batch_job(jid, items, upload_back, upload_pool=False):
                 "create_time": str(int(time.time()))})
             if upload_back:
                 ol_put(path + ".cas", cas_bytes)
+                for st in item_status:
+                    if st["name"] == name:
+                        st["uploaded_to"] = path + ".cas"
             for st in item_status:
                 if st["name"] == name:
                     elapsed = time.time() - t0
@@ -5872,7 +5876,7 @@ async function loadJobs(){
     +(j.path? '<div class=kv>📁 '+esc(j.path)+'</div>':'')+
     '<div class=mut>'+esc(j.status)+(j.progress!=null? ' · '+j.progress+'%':'')+' · '+esc(j.message||'')+'</div>'+
     (j.progress!=null&&j.status==='running'? '<div class=bar><i style="width:'+j.progress+'%"></i></div>':'')+
-    (j.result&&j.result.items? '<details data-jid="'+j.id+'"'+(openJobDetails.has(j.id)?' open':'')+' ontoggle="if(this.open)openJobDetails.add(this.dataset.jid);else openJobDetails.delete(this.dataset.jid)"><summary class=mut>展开明细('+j.result.items.length+')</summary>'+j.result.items.map(x=>'<div class=mut>'+esc(x.name)+' · '+esc(x.state)+(x.b64? ' <a download="'+esc(x.name+'.cas')+'" href="data:text/plain;base64,'+x.b64+'"><button class="small green">⬇ 下载 .cas</button></a>':'')+'</div>').join('')+'</details>':'')+
+    (j.result&&j.result.items? '<details data-jid="'+j.id+'"'+(openJobDetails.has(j.id)?' open':'')+' ontoggle="if(this.open)openJobDetails.add(this.dataset.jid);else openJobDetails.delete(this.dataset.jid)"><summary class=mut>展开明细('+j.result.items.length+')</summary>'+j.result.items.map(x=>'<div class=mut>'+esc(x.path||x.name)+'<br>'+esc(x.state)+(x.uploaded_to? '<br><span class=good>已保存至 '+esc(x.uploaded_to)+'</span>':'')+(x.b64? ' <a download="'+esc(x.name+'.cas')+'" href="data:text/plain;base64,'+x.b64+'"><button class="small green">⬇ 下载 .cas</button></a>':'')+'</div>').join('')+'</details>':'')+
     (j.result&&j.result.pool_upload? '<div class=good>共享池上传:入库 '+(j.result.pool_upload.accepted||0)+' · 重复 '+(j.result.pool_upload.duplicated||0)+' · 待处理 '+(j.result.pool_upload.staged||0)+' · 失败 '+(j.result.pool_upload.failed||0)+'</div>':'')+
     (j.result&&j.result.pool_upload_error? '<div class=err>共享池上传失败:'+esc(j.result.pool_upload_error)+'</div>':'')+
     (j.status==='done'&&j.result? '<div class=good>生成完成'+(j.result.uploaded_to? ' · 已保存至 '+esc(j.result.uploaded_to):'')+(j.result.source_deleted? ' · 源文件已删除':'')+(j.result.cas_deleted? ' · CAS 文件已从原目录删除':'')+'</div>'+(j.result.cas_b64? '<div class=row style="margin-top:6px"><a download="'+esc((j.result.name||'file')+'.cas')+'" href="data:text/plain;base64,'+j.result.cas_b64+'"><button class="small green">⬇ 下载 .cas</button></a><button class="small" onclick="pushGenToRestore(\''+j.id+'\',this)">⬆ 推送到还原区</button></div>':''):'')+
