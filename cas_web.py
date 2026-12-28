@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.8"
+VERSION = "2.45.9"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -489,6 +489,24 @@ def run_gen_batch_job(jid, items, upload_back, upload_pool=False):
 
     def one(it):
         path = it["path"]
+        # 同目录已有 .cas 直接使用,不重新生成
+        try:
+            parent = path.rsplit("/", 1)[0] or "/"
+            cas_name = path.split("/")[-1] + ".cas"
+            if any(e.get("name") == cas_name for e in ol_list(parent)):
+                with ol_download_iter(path + ".cas") as r:
+                    cas_bytes = r.read()
+                ct.decode_cas_bytes(cas_bytes)
+                for st in item_status:
+                    if st["name"] == path.split("/")[-1]:
+                        st["state"] = "已有 CAS,直接使用"
+                        st["b64"] = base64.b64encode(cas_bytes).decode()
+                        st["uploaded_to"] = path + ".cas"
+                job_update(jid, result={"items": item_status})
+                return {"name": path.split("/")[-1],
+                        "b64": base64.b64encode(cas_bytes).decode()}
+        except Exception:  # noqa: BLE001
+            pass
         for st in item_status:
             if st["name"] == path.split("/")[-1]:
                 st["state"] = "生成中"
