@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.43.3"
+VERSION = "2.43.4"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -5524,6 +5524,17 @@ function checkedGenJobs(){
     if(j && j.status==='done' && j.result && j.result.cas_b64) out.push(j); });
   return out;
 }
+async function uploadJobsPool(){
+  const items=[];
+  Array.from(checkedJobIds).forEach(id=>{ const g=genResults[id];
+    if(g) items.push({b64:g.b64, name:(g.name||'file')+'.cas'}); });
+  if(!items.length){alert('请先勾选已生成的 CAS 任务');return;}
+  if(!await askConfirm('把所选 '+items.length+' 份 CAS 上传到共享池?'))return;
+  try{
+    const d=await api('/api/pool/upload',{items:items});
+    alert('上传完成:'+JSON.stringify(d.data||d));
+  }catch(e){ alert('上传失败:'+e.message); }
+}
 function openGenBatchSave(){
   const jobs=checkedGenJobs();
   if(!jobs.length){ alert('请先勾选已生成完成的任务'); return; }
@@ -5598,7 +5609,7 @@ async function loadJobs(){
   d.data.forEach(j=>{ jobRecords[j.id]=j; if(j.status==='done'&&j.result&&j.result.cas_b64) genResults[j.id]={name:j.result.name, b64:j.result.cas_b64}; });
   checkedJobIds=new Set(Array.from(checkedJobIds).filter(id=>jobRecords[id]));
   $('jobs').innerHTML =
-    '<div class=row style="flex-wrap:wrap"><label><input type="checkbox" style="width:auto" onchange="jobsAll(this.checked)"> <b>全选</b></label><span class=grow></span><button class="small green" onclick="downloadJobsZip()">批量下载 CAS</button><button class="small" onclick="openGenBatchSave()">批量另存到网盘</button><button class="small grey" onclick="deleteJobCas()">批量删除 CAS</button><button class="small grey" onclick="deleteJobSources()">删除源文件</button><button class="small grey" onclick="clearJobs(false)">清空已选</button><button class="small grey" onclick="clearJobs(true)">全部清空</button></div>'
+    '<div class=row style="flex-wrap:wrap"><label><input type="checkbox" style="width:auto" onchange="jobsAll(this.checked)"> <b>全选</b></label><span class=grow></span><button class="small green" onclick="downloadJobsZip()">批量下载 CAS</button><button class="small" onclick="openGenBatchSave()">批量另存到网盘</button>'+(SETTINGS.pool_authorized&&SETTINGS.pool_username?'<button class="small" onclick="uploadJobsPool()">批量上传共享池</button>':'')+'<span style="display:none"></span><button class="small grey" onclick="deleteJobCas()">批量删除 CAS</button><button class="small grey" onclick="deleteJobSources()">删除源文件</button><button class="small grey" onclick="clearJobs(false)">清空已选</button><button class="small grey" onclick="clearJobs(true)">全部清空</button></div>'
     + d.data.map(j=>
     '<div data-kw="'+esc(j.title+' '+(j.path||''))+'" style="margin:8px 0"><div><label><input type="checkbox" class="jobchk" data-id="'+j.id+'" style="width:auto" onchange="jobCheckChanged(this)"'+(checkedJobIds.has(j.id)? ' checked':'')+'> '+esc(j.title)+'</label></div>'
     +(j.path? '<div class=kv>📁 '+esc(j.path)+'</div>':'')+
