@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.43.2"
+VERSION = "2.43.3"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -877,7 +877,7 @@ SETTINGS_KEYS = ("tianyi_home", "mobile_home", "openlist_url", "openlist_token",
                  "pool_base_url", "pool_client_id", "pool_access_token",
                  "pool_refresh_token", "pool_access_exp", "pool_device_id",
                  "pool_device_name",
-                 "pool_account", "pool_username", "pool_password",
+                 "pool_account", "pool_username", "pool_password", "pool_web_cookie",
                  "strm_dir", "strm_temp_dir", "strm_base_url", "strm_token",
                  "strm_temp_keep_days", "strm_check_cron", "strm_antiprobe",
                  "strm_prefetch_batch", "strm_prefetch_interval", "api_token")
@@ -1843,15 +1843,28 @@ def pool_upload(items, is_remux=None):
                         "is_remux": is_remux})
     if not entries:
         raise ValueError("没有可上传的 CAS")
-    _login, set_cookie = _pool_web_call(
-        "POST", "/auth/login", {"name": user, "password": pw})
-    cookie = "; ".join(p.split(";")[0].strip()
-                        for p in set_cookie.split(", ")
-                        if "=" in p.split(";")[0])
-    if not cookie:
-        raise ValueError("共享池登录未返回会话,请检查账号密码")
-    resp, _sc = _pool_web_call("POST", "/sync/entries",
-                               {"entries": entries}, cookie)
+    def _login():
+        _d, set_cookie = _pool_web_call(
+            "POST", "/auth/login", {"name": user, "password": pw})
+        cookie = "; ".join(p.split(";")[0].strip()
+                            for p in set_cookie.split(", ")
+                            if "=" in p.split(";")[0])
+        if not cookie:
+            raise ValueError("共享池登录未返回会话,请检查账号密码")
+        s2 = load_settings()
+        s2["pool_web_cookie"] = cookie
+        store_settings(s2)
+        return cookie
+
+    cookie = (s.get("pool_web_cookie") or "").strip() or _login()
+    try:
+        resp, _sc = _pool_web_call("POST", "/sync/entries",
+                                   {"entries": entries}, cookie)
+    except ValueError as e:
+        if "authentication" not in str(e).lower() and "401" not in str(e):
+            raise
+        resp, _sc = _pool_web_call("POST", "/sync/entries",
+                                   {"entries": entries}, _login())
     result = resp if isinstance(resp, dict) else {"raw": resp}
     token_tg = s.get("tg_bot_token") or ""
     allow = s.get("tg_allow_id") or ""
