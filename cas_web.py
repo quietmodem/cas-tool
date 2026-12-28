@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.1"
+VERSION = "2.45.2"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -482,9 +482,16 @@ def run_gen_batch_job(jid, items, upload_back, upload_pool=False):
     except (TypeError, ValueError):
         limit = 2
     done_items, failed = [], []
+    item_status = [{"name": it["path"].split("/")[-1], "state": "排队"}
+                   for it in items]
+    job_update(jid, result={"items": item_status})
 
     def one(it):
         path = it["path"]
+        for st in item_status:
+            if st["name"] == path.split("/")[-1]:
+                st["state"] = "生成中"
+        job_update(jid, result={"items": item_status})
         name = path.rstrip("/").split("/")[-1]
         _gen_acquire(jid)
         try:
@@ -520,6 +527,10 @@ def run_gen_batch_job(jid, items, upload_back, upload_pool=False):
                 "create_time": str(int(time.time()))})
             if upload_back:
                 ol_put(path + ".cas", cas_bytes)
+            for st in item_status:
+                if st["name"] == name:
+                    st["state"] = "完成"
+            job_update(jid, result={"items": item_status})
             return {"name": name,
                     "b64": base64.b64encode(cas_bytes).decode()}
         finally:
@@ -537,7 +548,12 @@ def run_gen_batch_job(jid, items, upload_back, upload_pool=False):
             except Exception as e:  # noqa: BLE001
                 failed.append("%s: %s" % (it["path"].split("/")[-1],
                                           str(e)[:120]))
+                for st in item_status:
+                    if st["name"] == it["path"].split("/")[-1]:
+                        st["state"] = "失败:" + str(e)[:80]
+                job_update(jid, result={"items": item_status})
     result = {"count": len(done_items), "failed": failed,
+              "items": item_status,
               "name": done_items[0]["name"] if len(done_items) == 1 else "",
               "cas_b64": done_items[0]["b64"] if len(done_items) == 1 else ""}
     if upload_pool and done_items:
@@ -5824,6 +5840,7 @@ async function loadJobs(){
     +(j.path? '<div class=kv>📁 '+esc(j.path)+'</div>':'')+
     '<div class=mut>'+esc(j.status)+(j.progress!=null? ' · '+j.progress+'%':'')+' · '+esc(j.message||'')+'</div>'+
     (j.progress!=null&&j.status==='running'? '<div class=bar><i style="width:'+j.progress+'%"></i></div>':'')+
+    (j.result&&j.result.items? '<details><summary class=mut>展开明细('+j.result.items.length+')</summary>'+j.result.items.map(x=>'<div class=mut>'+esc(x.name)+' · '+esc(x.state)+'</div>').join('')+'</details>':'')+
     (j.status==='done'&&j.result? '<div class=good>生成完成'+(j.result.uploaded_to? ' · 已保存至 '+esc(j.result.uploaded_to):'')+(j.result.source_deleted? ' · 源文件已删除':'')+(j.result.cas_deleted? ' · CAS 文件已从原目录删除':'')+'</div>'+(j.result.cas_b64? '<div class=row style="margin-top:6px"><a download="'+esc((j.result.name||'file')+'.cas')+'" href="data:text/plain;base64,'+j.result.cas_b64+'"><button class="small green">⬇ 下载 .cas</button></a><button class="small" onclick="pushGenToRestore(\''+j.id+'\',this)">⬆ 推送到还原区</button></div>':''):'')+
     '</div>').join('');
   applyJobFilter();
