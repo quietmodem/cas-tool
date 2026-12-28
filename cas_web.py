@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.41.0"
+VERSION = "2.42.0"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -873,7 +873,7 @@ SETTINGS_KEYS = ("tianyi_home", "mobile_home", "openlist_url", "openlist_token",
                  "pool_base_url", "pool_client_id", "pool_access_token",
                  "pool_refresh_token", "pool_access_exp", "pool_device_id",
                  "pool_device_name",
-                 "pool_account",
+                 "pool_account", "pool_username", "pool_password",
                  "strm_dir", "strm_temp_dir", "strm_base_url", "strm_token",
                  "strm_temp_keep_days", "strm_check_cron", "strm_antiprobe",
                  "strm_prefetch_batch", "strm_prefetch_interval", "api_token")
@@ -1003,6 +1003,10 @@ def update_settings(body):
             pool_changed = True
     if "pool_device_name" in body:
         cur["pool_device_name"] = str(body.get("pool_device_name") or "").strip()
+    if "pool_username" in body:
+        cur["pool_username"] = str(body.get("pool_username") or "").strip()
+    if body.get("pool_password"):
+        cur["pool_password"] = str(body.get("pool_password"))
     for k in ("strm_dir", "strm_temp_dir"):
         if k in body:
             v = str(body.get(k) or "").strip()
@@ -1172,6 +1176,8 @@ def public_settings(s=None):
             "pool_authorized": bool(s.get("pool_refresh_token")),
             "pool_device_name": s.get("pool_device_name") or "",
             "pool_account": s.get("pool_account") or "",
+            "pool_username": s.get("pool_username") or "",
+            "pool_password_set": bool(s.get("pool_password")),
             "strm_dir": s.get("strm_dir") or "",
             "strm_temp_dir": s.get("strm_temp_dir") or "",
             "strm_base_url": s.get("strm_base_url") or "",
@@ -1796,6 +1802,59 @@ def pool_account_name():
         s["pool_account"] = name
         store_settings(s)
     return name
+
+
+def _pool_web_call(method, path, body=None, token=""):
+    base, _cid = _pool_cfg()
+    headers = {"Content-Type": "application/json",
+               "X-Requested-With": "XMLHttpRequest"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    status, _h, raw = _pool_http(method, base + "/web-api/v1" + path,
+                                 headers, json.dumps(body).encode()
+                                 if body is not None else None)
+    if status >= 400:
+        raise ValueError(_pool_err_text(status, raw))
+    try:
+        return json.loads(raw.decode("utf-8", "replace"))
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def pool_upload(items, is_remux=None):
+    """网页账号登录后批量提交 CAS 到共享池,结果 TG 推送。"""
+    s = load_settings()
+    user = (s.get("pool_username") or "").strip()
+    pw = s.get("pool_password") or ""
+    if not user or not pw:
+        raise ValueError("请先在设置里填写共享池账号密码")
+    entries = []
+    for it in items or []:
+        b64 = str(it.get("b64") or "").strip()
+        if not b64:
+            continue
+        entries.append({"base64": b64,
+                        "filename": str(it.get("name") or "") or None,
+                        "is_remux": is_remux})
+    if not entries:
+        raise ValueError("没有可上传的 CAS")
+    login = _pool_web_call("POST", "/auth/login",
+                           {"username": user, "password": pw})
+    token = str((login or {}).get("token") or "")
+    resp = _pool_web_call("POST", "/sync/entries",
+                          {"entries": entries}, token)
+    result = resp if isinstance(resp, dict) else {"raw": resp}
+    token_tg = s.get("tg_bot_token") or ""
+    allow = s.get("tg_allow_id") or ""
+    if token_tg and allow:
+        lines = ["共享池上传完成:提交 %s 份 CAS" % len(entries)]
+        for k in ("accepted", "created", "success", "ok_count",
+                  "duplicates", "duplicate", "rejected", "failed",
+                  "skipped", "message", "msg"):
+            if result.get(k) not in (None, "", 0):
+                lines.append("%s: %s" % (k, result[k]))
+        tg_send(token_tg, allow, "\n".join(lines))
+    return result
 
 
 def pool_disconnect():
@@ -2989,6 +3048,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/pool/issue":
                 return self.ok(pool_issue(body.get("entry_ids") or [],
                                           body.get("names") or {}))
+            if path == "/api/pool/upload":
+                return self.ok(pool_upload(body.get("items") or [],
+                                           body.get("is_remux")))
             if path == "/api/pool/disconnect":
                 return self.ok(pool_disconnect())
             if path == "/api/inbox/save":
@@ -3492,6 +3554,7 @@ button:disabled{opacity:.35}
 <button class="green" id="btnTy" onclick="doRestore('tianyi')">还原到天翼云盘</button>
 <button class="green" id="btnMb" onclick="doRestore('mobile')">还原到移动云盘</button>
 <button onclick="batchGenStrm()">生成 STRM</button>
+<button onclick="batchUploadPool()">上传到共享池</button>
 </div><div id="restoremsg" class="msg"></div>
 </div>
 </div>
@@ -3659,6 +3722,10 @@ button:disabled{opacity:.35}
 <input id="cfgpoolcid" placeholder="应用登记后获得的 client_id">
 <label class="mut">设备名称(授权列表中显示)</label>
 <input id="cfgpooldev" placeholder="如 NAS(留空默认 NAS)">
+<label class="mut">共享池账号(上传 CAS 用)</label>
+<input id="cfgpooluser" placeholder="网页登录用户名">
+<label class="mut">共享池密码</label>
+<input id="cfgpoolpass" type="password" placeholder="留空不改">
 <div class="row"><button class="small green" onclick="poolConnect()">连接共享池</button>
 <button class="small grey" id="pooldiscbtn" onclick="poolDisconnect()" style="display:none">断开连接</button>
 <span id="poolstate" class="mut"></span></div>
@@ -4118,6 +4185,17 @@ async function confirmGenStrm(){
   $(strmPreviewMsg).innerHTML=d.ok? '<span class=good>已生成 '+d.data.count+' 个 STRM,CAS 已归档到同目录</span>'
     : '<span class=err>生成 STRM 失败:'+esc(d.msg)+'</span>';
 }
+async function batchUploadPool(){
+  const sel=batchItems.filter(it=>it.checked);
+  if(!sel.length){alert('请先勾选要上传的 CAS');return;}
+  if(!await askConfirm('把所选 '+sel.length+' 份 CAS 上传到共享池?'))return;
+  const msg=$('restoremsg'); msg.textContent='正在上传到共享池...';
+  try{
+    const d=await api('/api/pool/upload',
+      {items:sel.map(it=>({b64:it.b64,name:it.name}))});
+    msg.textContent='上传完成:'+JSON.stringify(d.data||d);
+  }catch(e){ msg.textContent='上传失败:'+e.message; }
+}
 function batchGenStrm(){ genStrmFrom(batchItems.filter(it=>it.checked), 'restoremsg'); }
 function inboxGenStrm(){ genStrmFrom(pickedInbox(), 'inboxmsg'); }
 function pickedInbox(){ const out=[]; inboxItems.forEach((it,i)=>{ const c=document.querySelector('.inboxchk[data-i="'+i+'"]'); if(c && c.checked) out.push(it); }); return out; }
@@ -4189,7 +4267,9 @@ async function poolConnect(){
   $('pooldev').innerHTML='<span class=mut>正在发起授权…</span>';
   const sd = await api('/api/settings', {pool_base_url:$('cfgpoolurl').value.trim(),
     pool_client_id:$('cfgpoolcid').value.trim(),
-    pool_device_name:$('cfgpooldev').value.trim()});
+    pool_device_name:$('cfgpooldev').value.trim(),
+    pool_username:$('cfgpooluser').value.trim(),
+    pool_password:$('cfgpoolpass').value});
   if(!sd.ok){ $('pooldev').innerHTML='<span class=err>'+esc(sd.msg)+'</span>'; return; }
   const d = await api('/api/pool/device', {});
   if(!d.ok){ $('pooldev').innerHTML='<span class=err>'+esc(d.msg)+'</span>'; return; }
@@ -4672,6 +4752,8 @@ async function loadSettings(){
   $('cfgpoolurl').value=SETTINGS.pool_base_url||'';
   $('cfgpoolcid').value=SETTINGS.pool_client_id||'';
   $('cfgpooldev').value=SETTINGS.pool_device_name||'';
+  $('cfgpooluser').value=SETTINGS.pool_username||'';
+  $('cfgpoolpass').placeholder=SETTINGS.pool_password_set?'已保存,留空不改':'网页登录密码';
   $('cfgstrmdir').value=SETTINGS.strm_dir||'';
   $('cfgstrmtemp').value=SETTINGS.strm_temp_dir||'';
   $('cfgstrmbase').value=SETTINGS.strm_base_url||'';
@@ -4710,6 +4792,8 @@ async function saveSettings(){
     tianyi_enabled:$('cfgen189').checked, mobile_enabled:$('cfgen139').checked,
     pool_base_url:$('cfgpoolurl').value.trim(), pool_client_id:$('cfgpoolcid').value.trim(),
     pool_device_name:$('cfgpooldev').value.trim(),
+    pool_username:$('cfgpooluser').value.trim(),
+    pool_password:$('cfgpoolpass').value,
     strm_dir:$('cfgstrmdir').value.trim(), strm_temp_dir:$('cfgstrmtemp').value.trim(),
     strm_base_url:$('cfgstrmbase').value.trim(),
     strm_check_cron:$('cfgstrmcron').value.trim(),
