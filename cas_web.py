@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.42.0"
+VERSION = "2.42.1"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -3554,7 +3554,7 @@ button:disabled{opacity:.35}
 <button class="green" id="btnTy" onclick="doRestore('tianyi')">还原到天翼云盘</button>
 <button class="green" id="btnMb" onclick="doRestore('mobile')">还原到移动云盘</button>
 <button onclick="batchGenStrm()">生成 STRM</button>
-<button onclick="batchUploadPool()">上传到共享池</button>
+<button class="poolupbtn" onclick="batchUploadPool()" style="display:none">上传到共享池</button>
 </div><div id="restoremsg" class="msg"></div>
 </div>
 </div>
@@ -3601,6 +3601,7 @@ button:disabled{opacity:.35}
 <div class="row"><button class="green" onclick="pushScanToRestore()">⬆ 推送到还原区</button>
 <button onclick="restoreScanInPlace()">原目录还原</button>
 <button onclick="scanGenStrm()">生成 STRM</button>
+<button class="poolupbtn" onclick="scanUploadPool()" style="display:none">上传到共享池</button>
 <button class="grey" onclick="downloadScanZip()">⬇ 打包下载所选</button></div>
 <div id="scanrestoremsg" class="msg"></div>
 </div>
@@ -4007,6 +4008,18 @@ function pushScanToRestore(){
     +(added<picked.length? '(另有 '+(picked.length-added)+' 份已在还原区,跳过)':'');
   switchTab('restore');
   window.scrollTo({top:0, behavior:'smooth'});
+}
+async function scanUploadPool(){
+  const picked=[];
+  scanItems.forEach((it,i)=>{ const c=document.querySelector('.scanchk[data-i="'+i+'"]'); if(c && c.checked) picked.push(it); });
+  if(!picked.length){alert('请先勾选要上传的 CAS');return;}
+  if(!await askConfirm('把所选 '+picked.length+' 份 CAS 上传到共享池?'))return;
+  const msg=$('scanmsg'); msg.textContent='正在上传到共享池...';
+  try{
+    const d=await api('/api/pool/upload',
+      {items:picked.map(it=>({b64:it.b64,name:it.name}))});
+    msg.textContent='上传完成:'+JSON.stringify(d.data||d);
+  }catch(e){ msg.textContent='上传失败:'+e.message; }
 }
 function scanGenStrm(){
   const picked=[];
@@ -4763,6 +4776,8 @@ async function loadSettings(){
   $('cfgstrmpfinterval').value=SETTINGS.strm_prefetch_interval||'5';
   $('strmtokenstate').textContent=SETTINGS.strm_token_set? '解析令牌已生成' : '解析令牌未生成(首次生成 STRM 时自动创建)';
   $('tabbtn-pool').style.display = SETTINGS.pool_authorized? '' : 'none';
+  document.querySelectorAll('.poolupbtn').forEach(b=>
+    b.style.display = (SETTINGS.pool_authorized && SETTINGS.pool_username)? '' : 'none');
   $('poolcard').style.display =
     (SETTINGS.pool_base_url || SETTINGS.pool_authorized)? '' : 'none';
   $('pooldiscbtn').style.display = SETTINGS.pool_authorized? '' : 'none';
