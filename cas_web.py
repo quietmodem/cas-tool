@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.11"
+VERSION = "2.45.12"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -2713,6 +2713,33 @@ def _strm_prefetch_save(items):
         json.dump(items, f, ensure_ascii=False)
 
 
+def _scan_cas_items(root):
+    """服务端扫描目录下全部 .cas,返回 scan_strm_generate 的 items。"""
+    items = []
+
+    def walk(dirpath, depth=0):
+        if len(items) >= 5000 or depth > 6:
+            return
+        for e in ol_list(dirpath):
+            p = dirpath.rstrip("/") + "/" + e["name"]
+            if e.get("is_dir"):
+                walk(p, depth + 1)
+            elif e["name"].lower().endswith(".cas"):
+                try:
+                    with ol_download_iter(p) as r:
+                        cas_bytes = r.read()
+                    info = ct.decode_cas_bytes(cas_bytes)
+                except Exception:  # noqa: BLE001
+                    continue
+                if not str(info.get("name") or "").lower().endswith(
+                        (".mkv", ".mp4")):
+                    continue
+                items.append({
+                    "b64": base64.b64encode(cas_bytes).decode(),
+                    "info": info, "src": p})
+    walk(root.rstrip("/") or "/")
+    return items
+
 def scan_strm_generate(items, host):
     """自有 CAS 生成 STRM:剧名/年份/季从来源路径解析,集号/分辨率从
     CAS 内部文件名解析;CAS 归档到 STRM 同目录,点播不依赖共享池。"""
@@ -3336,8 +3363,11 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/scan/strm/parse":
                 return self.ok(scan_strm_parse(body.get("items") or []))
             if path == "/api/scan/strm":
+                items = body.get("items") or []
+                if body.get("path"):
+                    items = _scan_cas_items(body["path"])
                 return self.ok(scan_strm_generate(
-                    body.get("items") or [],
+                    items,
                     self.headers.get("Host") or "127.0.0.1:8099"))
             if path == "/api/pool/issue":
                 return self.ok(pool_issue(body.get("entry_ids") or [],
