@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.43.6"
+VERSION = "2.43.7"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1864,8 +1864,16 @@ def pool_upload(items, is_remux=None):
             cas_text = base64.b64decode(b64).decode("utf-8", "replace").strip()
         except Exception:  # noqa: BLE001
             cas_text = b64
+        fname = str(it.get("name") or "")
+        try:
+            inner = json.loads(base64.b64decode(cas_text).decode(
+                "utf-8", "replace"))
+            if inner.get("name"):
+                fname = str(inner["name"]) + ".cas"
+        except Exception:  # noqa: BLE001
+            pass
         entries.append({"base64": cas_text,
-                        "filename": str(it.get("name") or "") or None,
+                        "filename": fname or None,
                         "is_remux": is_remux})
     if not entries:
         raise ValueError("没有可上传的 CAS")
