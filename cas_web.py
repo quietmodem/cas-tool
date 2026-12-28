@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.39.1"
+VERSION = "2.40.0"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -876,7 +876,7 @@ SETTINGS_KEYS = ("tianyi_home", "mobile_home", "openlist_url", "openlist_token",
                  "pool_account",
                  "strm_dir", "strm_temp_dir", "strm_base_url", "strm_token",
                  "strm_temp_keep_days", "strm_check_cron", "strm_antiprobe",
-                 "strm_prefetch_batch", "strm_prefetch_interval")
+                 "strm_prefetch_batch", "strm_prefetch_interval", "api_token")
 PATH_KEYS = ("tianyi_paths", "mobile_paths")
 
 
@@ -1162,6 +1162,7 @@ def public_settings(s=None):
             "last_parent139_name": s.get("last_parent139_name") or "",
             "last_cloud": s.get("last_cloud") or "",
             "web_password_set": bool(s["web_pw_hash"] or WEB_PASSWORD),
+            "api_token": _ensure_api_token(s),
             "tg_bot_token_set": bool(s.get("tg_bot_token")),
             "tg_allow_id": s.get("tg_allow_id") or "",
             "tianyi_enabled": s.get("tianyi_enabled") != "0",
@@ -1181,6 +1182,14 @@ def public_settings(s=None):
             "strm_check_cron": s.get("strm_check_cron") or "0 4 * * *",
             "strm_antiprobe": s.get("strm_antiprobe") == "1",
             "tianyi_session_key_set": bool(s["tianyi_session_key"])}
+
+
+def _ensure_api_token(s):
+    if not s.get("api_token"):
+        import secrets as _secrets
+        s["api_token"] = _secrets.token_urlsafe(24)
+        store_settings(s)
+    return s["api_token"]
 
 
 def effective_openlist():
@@ -2736,6 +2745,12 @@ def make_session():
 
 
 def session_ok(handler):
+    # 自动化接口:X-API-Token 头与设置中的 api_token 一致即放行
+    tok = handler.headers.get("X-API-Token") or ""
+    if tok:
+        saved = (load_settings().get("api_token") or "")
+        if saved and tok == saved:
+            return True
     if not password_required():
         return True
     cookie = handler.headers.get("Cookie", "")
@@ -3664,6 +3679,8 @@ button:disabled{opacity:.35}
 <label class="mut">页面访问口令 <span id="pwstate" class="kv"></span></label>
 <input id="cfgpw" type="password" placeholder="留空 = 不修改">
 <label class="mut"><input type="checkbox" id="cfgpwclear" style="width:auto"> 清除访问口令(打开页面不再要口令)</label>
+<label class="mut">自动化 API 令牌(请求头 X-API-Token)</label>
+<input id="cfgapitoken" readonly placeholder="保存设置后生成">
 <button onclick="saveSettings()">保存设置</button>
 <div id="setmsg" class="msg"></div>
 <div class="mut">设置存群晖数据目录,所有设备共用;口令忘了可用 compose 的 WEB_PASSWORD 救急。</div>
@@ -4655,6 +4672,7 @@ async function loadSettings(){
   $('authstate').textContent = SETTINGS.cas139_auth_set? '(已设置'+(SETTINGS.cas139_auth_expiry? ' · 授权到期 '+SETTINGS.cas139_auth_expiry : '')+')' : '(未设置)';
   loadList();
   $('pwstate').textContent = SETTINGS.web_password_set? '(已设置)' : '(未设置)';
+  if($('cfgapitoken')) $('cfgapitoken').value = SETTINGS.api_token || '';
 }
 async function saveSettings(){
   const body={tianyi_home:$('home189').value.trim(), tianyi_access:$('cfgaccess').value,
