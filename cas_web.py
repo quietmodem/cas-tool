@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.34"
+VERSION = "2.45.35"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -3295,7 +3295,13 @@ class Handler(BaseHTTPRequestHandler):
                                            (qs.get("media_type") or [""])[0],
                                            (qs.get("season") or [""])[0]))
             if path == "/api/pool/strm/follows":
-                return self.ok(strm_follows_load())
+                items = strm_follows_load()
+                queue = _strm_prefetch_load()
+                for x in items:
+                    left = sum(1 for q in queue
+                               if q.get("title") == x.get("title"))
+                    x["cas_done"] = max(0, int(x.get("count") or 0) - left)
+                return self.ok(items)
             if path == "/api/pool/diag":
                 return self.ok(dict(_POOL_DIAG, play_log=_STRM_LOG[-20:]))
             if path == "/api/list":
@@ -4953,7 +4959,7 @@ async function loadStrmFollows(){
     '<div style="cursor:pointer" onclick="followOpenDetail('+i+')">'
     +(x.poster? '<img src="'+esc(x.poster)+'" referrerpolicy="no-referrer" loading="lazy" style="width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:6px;background:#ddd" onerror="this.style.display=\'none\'">':'<div style="width:100%;aspect-ratio:2/3;border-radius:6px;background:#ddd"></div>')
     +'<div style="font-size:.85em;margin-top:4px">'+esc(x.title)+'</div>'
-    +'<div class=mut style="font-size:.8em">'+(x.pending? '待收录蹲守中' : x.count+' 集')+'</div>'
+    +'<div class=mut style="font-size:.8em">'+(x.pending? '待收录蹲守中' : 'STRM '+x.count+' · CAS '+(x.cas_done??x.count))+'</div>'
     +'<button class="small grey" onclick="event.stopPropagation();strmUnfollow(\''+esc(String(x.tmdb_id))+'\')">取消追剧</button></div>'
   ).join('')+'</div>' : '<div class=mut>暂无追剧,在共享池详情页点「追剧」加入</div>';
 }
