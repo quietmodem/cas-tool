@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.35"
+VERSION = "2.45.36"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -2326,7 +2326,7 @@ def pool_strm_generate(body, host):
                 strm_prefetch_enqueue([it])
     else:
         strm_prefetch_enqueue(prefetch_items)
-    return {"count": written, "dir": strm_dir + "/" + folder}
+    return {"count": written, "episodes": len({(s_, e_) for s_, e_, _ in entries}), "dir": strm_dir + "/" + folder}
 
 
 _STRM_RECENT = []
@@ -2544,7 +2544,7 @@ def pool_strm_follow(body, host):
                 "media_type": body.get("media_type") or "",
                 "title": body.get("title") or "",
                 "year": body.get("year") or "",
-                "count": gen["count"], "poster": body.get("poster") or "",
+                "count": gen["count"], "episodes": gen.get("episodes"), "poster": body.get("poster") or "",
                 "last_check": int(time.time()),
                 "last_new": int(time.time())}
         items = [x for x in items if str(x.get("tmdb_id")) != tmdb_id]
@@ -2580,6 +2580,7 @@ def strm_follow_check_once(host=""):
         except Exception:  # noqa: BLE001  # 单部失败不影响其他,下轮再试
             continue
         item["count"] = count
+        item["episodes"] = count
         item["last_check"] = int(time.time())
         # 已完结且集数齐全:移出追剧列表
         if (item.get("media_type") == "tv" and count > 0
@@ -4959,7 +4960,7 @@ async function loadStrmFollows(){
     '<div style="cursor:pointer" onclick="followOpenDetail('+i+')">'
     +(x.poster? '<img src="'+esc(x.poster)+'" referrerpolicy="no-referrer" loading="lazy" style="width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:6px;background:#ddd" onerror="this.style.display=\'none\'">':'<div style="width:100%;aspect-ratio:2/3;border-radius:6px;background:#ddd"></div>')
     +'<div style="font-size:.85em;margin-top:4px">'+esc(x.title)+'</div>'
-    +'<div class=mut style="font-size:.8em">'+(x.pending? '待收录蹲守中' : 'STRM '+x.count+' · CAS '+(x.cas_done??x.count))+'</div>'
+    +'<div class=mut style="font-size:.8em">'+(x.pending? '待收录蹲守中' : (x.episodes??x.count)+' 集 · CAS '+(x.cas_done??x.count))+'</div>'
     +'<button class="small grey" onclick="event.stopPropagation();strmUnfollow(\''+esc(String(x.tmdb_id))+'\')">取消追剧</button></div>'
   ).join('')+'</div>' : '<div class=mut>暂无追剧,在共享池详情页点「追剧」加入</div>';
 }
