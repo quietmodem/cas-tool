@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.13"
+VERSION = "2.45.14"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1698,6 +1698,8 @@ def _pool_norm_item(base, x):
                                             "total_episodes")),
             "is_completed": bool(x.get("is_completed")),
             "gap": x.get("gap"),
+            "max_variant": x.get("max_variant"),
+            "resolutions": x.get("resolutions"),
             "total_episodes": _pool_pick(
                 x, ("effective_episode_count", "episode_count",
                     "total_episodes")),
@@ -4664,10 +4666,22 @@ async function poolLoadDiag(){
   const d=await api('/api/pool/diag');
   $('pooldiag').value = d.ok? JSON.stringify(d.data,null,1) : ('读取失败: '+d.msg);
 }
+function poolBadge(it){
+  const v=String(it.max_variant||'').toLowerCase();
+  const rs=(it.resolutions||[]).join(' ').toLowerCase();
+  const s=v+' '+rs;
+  if(s.includes('2160')||s.includes('4k')) return '4K';
+  if(s.includes('1080')) return '1080P';
+  if(s.includes('720')) return '720P';
+  return '';
+}
 function renderPoolGrid(){
   $('poolgrid').innerHTML = poolItems.map((it,i)=>
     '<div style="width:104px;cursor:pointer" onclick="poolOpenDetail('+i+')">'
+    +'<div style="position:relative;width:104px;height:156px">'
     +(it.poster? '<img src="'+esc(it.poster)+'" referrerpolicy="no-referrer" loading="lazy" style="width:104px;height:156px;object-fit:cover;border-radius:6px;background:#ddd" onerror="this.style.display=\'none\'">' : '<div style="width:104px;height:156px;border-radius:6px;background:#ddd"></div>')
+    +(poolBadge(it)? '<span style="position:absolute;right:4px;bottom:4px;background:rgba(0,0,0,.65);color:#fff;font-size:.7em;padding:1px 5px;border-radius:4px">'+esc(poolBadge(it))+'</span>':'')
+    +'</div>'
     +'<div style="font-size:.85em;margin-top:4px">'+esc(it.title)+'</div>'
     +'<div class=mut style="font-size:.8em">'+esc(it.year||'')+(it.media_type==='tv'?' · 剧集':' · 电影')
     +(it.in_pool===false? ' · 未收录' : (it.media_type==='tv'?
