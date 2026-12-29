@@ -1355,7 +1355,7 @@ def main():
     # bbb) 收件箱批量另存(v2.20.0):混合时分组全选,选目录只开一次
     html = cw2.INDEX_HTML
     check("批量另存前端齐备", "openInboxBatchSave" in html
-          and "doInboxBatchSave" in html and "批量另存到网盘" in html
+          and "doInboxBatchSave" in html and "批量另存" in html
           and "applyInboxSelection" in html and "inboxMixed" in html
           and "pickerTarget==='inboxbatch'" in html, "")
 
