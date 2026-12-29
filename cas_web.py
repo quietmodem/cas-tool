@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.20"
+VERSION = "2.45.21"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -3867,6 +3867,19 @@ textarea{min-height:64px}
 .sheet{background:#fff;border-radius:12px;padding:18px;width:100%;max-width:560px;max-height:88vh;overflow:auto;box-shadow:0 16px 48px rgba(0,0,0,.28)}
 @media (prefers-color-scheme:dark){body{background:#141412;color:#ece9df}.card{background:#1f1f1d!important;border-color:#35342c!important;box-shadow:none!important}h1{border-bottom-color:#ece9df}input,textarea,select{background:#28281f!important;color:#ece9df;border-color:#403f35!important}.tabbar{background:#28281f!important}.tabbtn{color:#a49d8a!important}.tabbtn.on{background:#3b3a30!important;color:#fff!important;box-shadow:none!important}button{background:#ece9df;color:#141412}button.grey{background:#33322a!important;color:#ece9df!important;border-color:#48473c!important}button.green{background:#1e8a52!important;color:#fff!important}.crumb{background:#22301f!important;color:#a5d3b2!important}.row{border-color:#2d2d28!important}.dirrow:active{background:#22301f!important}.sheet{background:#1f1f1d}.dropzone{background:#22221c;border-color:#4a493e;color:#a49d8a}}
 button:disabled{opacity:.35}
+.wrap{padding-bottom:calc(56px + env(safe-area-inset-bottom))}
+.tabbar{overflow-x:auto;scrollbar-width:none}.tabbar::-webkit-scrollbar{display:none}
+.tabbtn{white-space:nowrap;padding:11px 10px}
+#poolgrid{display:grid!important;grid-template-columns:repeat(auto-fill,minmax(104px,1fr))}
+#poolgrid>div{width:auto!important}
+#poolgrid img,#poolgrid>div>div{width:100%!important;height:auto!important;aspect-ratio:2/3}
+@media (min-width:768px){.wrap{max-width:980px;padding:24px 24px 64px}
+#poolgrid{grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:14px!important}
+button{min-height:42px}.sheet{max-width:640px}}
+@media (min-width:1200px){.wrap{max-width:1180px}
+#poolgrid{grid-template-columns:repeat(auto-fill,minmax(148px,1fr))}}
+@media (max-width:480px){.wrap{padding:12px 10px 48px}button{padding:11px 12px}
+#poolgrid{grid-template-columns:repeat(3,1fr);gap:8px!important}.card{padding:14px}}
 </style></head><body><div class="wrap">
 <h1>🗂 CAS 双云工具 <span class="mut" id="ver"></span></h1>
 <div class="card"><div id="status" class="msg">检查连接中…</div></div>
