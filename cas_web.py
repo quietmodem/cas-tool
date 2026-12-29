@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.37"
+VERSION = "2.45.38"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -4076,7 +4076,6 @@ button{min-height:42px}.sheet{max-width:640px}}
 <div class="mut">按设置里的 cron 自动检查新集并更新 STRM。</div>
 <div id="strmfollows"></div>
 <div class="row"><button class="small grey" onclick="strmCheckNow()">检查更新</button>
-<button class="small grey" onclick="strmCleanupNow()">清理超期</button>
 <button class="small grey" onclick="strmAuditNow()">比对补漏 CAS</button>
 <button class="small grey" onclick="strmClearNow()">清空中转</button>
 <span id="strmcheckmsg" class="msg"></span></div></div></div>
