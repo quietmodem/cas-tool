@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.25"
+VERSION = "2.45.26"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -3884,16 +3884,16 @@ button.grey{font-weight:500}
 .tabbar{overflow-x:auto;scrollbar-width:none}.tabbar::-webkit-scrollbar{display:none}
 .tabbtn{white-space:nowrap;padding:11px 10px}
 #followgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:10px;align-items:start;align-content:start}
-#poolgrid{display:grid!important;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));align-items:start}
-#poolgrid>div{width:auto!important;height:auto!important;align-self:start}
-#poolgrid img,#poolgrid>div>div{width:100%!important;height:auto!important;aspect-ratio:2/3}
+#poolgrid{display:flex!important;flex-wrap:wrap;gap:10px}
+#poolgrid>div{width:104px!important}
+#poolgrid img{width:104px!important;height:156px!important}
 @media (min-width:768px){.wrap{max-width:980px;padding:24px 24px 64px}
-#poolgrid{grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:14px!important}
+#poolgrid{gap:14px!important}#poolgrid>div{width:132px!important}#poolgrid>div>div{width:132px!important;height:198px!important}#poolgrid img{width:132px!important;height:198px!important}
 button{min-height:42px}.sheet{max-width:640px}}
 @media (min-width:1200px){.wrap{max-width:1180px}
-#poolgrid{grid-template-columns:repeat(auto-fill,minmax(148px,1fr))}}
+#poolgrid>div{width:148px!important}#poolgrid>div>div{width:148px!important;height:222px!important}#poolgrid img{width:148px!important;height:222px!important}}
 @media (max-width:480px){.wrap{padding:12px 10px 48px}button{padding:11px 12px}
-#poolgrid{grid-template-columns:repeat(3,1fr);gap:8px!important}.card{padding:14px}}
+#poolgrid{gap:8px!important}#poolgrid>div{width:calc(33.33% - 6px)!important}#poolgrid img{width:100%!important;height:auto!important;aspect-ratio:2/3}.card{padding:14px}}
 </style></head><body><div class="wrap">
 <h1>🗂 CAS 双云工具 <span class="mut" id="ver"></span></h1>
 <div class="card"><div id="status" class="msg">检查连接中…</div></div>
