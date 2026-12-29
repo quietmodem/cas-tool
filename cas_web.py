@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.31"
+VERSION = "2.45.32"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -4832,8 +4832,8 @@ async function poolOpenDetail(i, season){
       +'<div id="poolissuemsg" class="msg"></div>';
   }
   html+='</div>';
-  html=html.replace('</h2>','</h2><button class="small grey" style="position:sticky;top:8px;float:right;z-index:2" onclick="document.getElementById(\'pooldetail\').innerHTML=\'\'">关闭</button>');
-  $('pooldetail').innerHTML=html;
+  html=html.replace('</h2>','</h2><button class="small grey" style="position:sticky;top:8px;float:right;z-index:2" onclick="document.getElementById(\'pooldetail\').innerHTML=\'\';document.body.style.overflow=\'\'">关闭</button>');
+  $('pooldetail').innerHTML=html; document.body.style.overflow='hidden';
   poolRefreshFollowBtn();
 }
 function poolClearFilter(){ $('poolfilter').value=''; applyPoolFilter(); }
