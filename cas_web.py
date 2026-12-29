@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.16"
+VERSION = "2.45.17"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -77,9 +77,10 @@ def ol_list(path, refresh=False):
                                     "per_page": 1000,
                                     "refresh": bool(refresh) and page == 1})
         batch = (data or {}).get("content") or []
-        content.extend(batch)
-        total = (data or {}).get("total") or 0
-        if len(batch) < 1000 or (total and len(content) >= total):
+        seen = {e.get("name") for e in content}
+        fresh = [e for e in batch if e.get("name") not in seen]
+        content.extend(fresh)
+        if not fresh:
             break
         page += 1
     return [{"name": e.get("name", ""), "size": e.get("size", 0),
