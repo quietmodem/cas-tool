@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.12"
+VERSION = "2.45.13"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1698,6 +1698,9 @@ def _pool_norm_item(base, x):
                                             "total_episodes")),
             "is_completed": bool(x.get("is_completed")),
             "gap": x.get("gap"),
+            "total_episodes": _pool_pick(
+                x, ("effective_episode_count", "episode_count",
+                    "total_episodes")),
             "in_pool": x.get("in_pool", True)}
 
 
@@ -4667,7 +4670,11 @@ function renderPoolGrid(){
     +(it.poster? '<img src="'+esc(it.poster)+'" referrerpolicy="no-referrer" loading="lazy" style="width:104px;height:156px;object-fit:cover;border-radius:6px;background:#ddd" onerror="this.style.display=\'none\'">' : '<div style="width:104px;height:156px;border-radius:6px;background:#ddd"></div>')
     +'<div style="font-size:.85em;margin-top:4px">'+esc(it.title)+'</div>'
     +'<div class=mut style="font-size:.8em">'+esc(it.year||'')+(it.media_type==='tv'?' · 剧集':' · 电影')
-    +(it.in_pool===false? ' · 未收录' : (it.episode_count? ' · '+esc(it.episode_count)+' 集有源':''))
+    +(it.in_pool===false? ' · 未收录' : (it.media_type==='tv'?
+      (it.gap>0? ' · <span style="color:#c0392b">缺 '+esc(it.gap)+' 集</span>'
+        : (it.episode_count? ' · <span style="color:#1e8449">已齐</span>':''))
+      +(it.episode_count&&it.total_episodes? ' '+esc(it.episode_count)+'/'+esc(it.total_episodes):'')
+      : ''))
     +(it.rating? ' · ★'+esc(it.rating):'')+'</div></div>'
   ).join('') || '<div class=mut>暂无内容</div>';
   $('poolmore').style.display = poolHasMore? '' : 'none';
