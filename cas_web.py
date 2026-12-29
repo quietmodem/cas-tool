@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.33"
+VERSION = "2.45.34"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -472,7 +472,7 @@ def _run_gen(jid, size, opener, name, uploader, upload_pool=False):
             job_update(jid, message="正在将CAS文件保存至同目录 ...")
             result["uploaded_to"] = uploader(cas_bytes)
         if upload_pool:
-            job_update(jid, message="正在上传到共享池 ...")
+            job_update(jid, message="正在上传共享池 ...")
             result["pool_upload"] = pool_upload(
                 [{"b64": result["cas_b64"], "name": name + ".cas"}])
         elapsed = time.time() - t0
@@ -2704,7 +2704,7 @@ def strm_temp_cleanup():
 
 
 def strm_temp_clear_all():
-    """清空中转目录全部文件,返回删除数量。"""
+    """清空中转全部文件,返回删除数量。"""
     s = load_settings()
     temp = (s.get("strm_temp_dir") or "").rstrip("/")
     if not temp:
@@ -3963,7 +3963,7 @@ button{min-height:42px}.sheet{max-width:640px}}
 <button class="green" id="btnTy" onclick="doRestore('tianyi')">还原到天翼云盘</button>
 <button class="green" id="btnMb" onclick="doRestore('mobile')">还原到移动云盘</button>
 <button onclick="batchGenStrm()">生成 STRM</button>
-<button class="poolupbtn" onclick="batchUploadPool()" style="display:none">上传到共享池</button>
+<button class="poolupbtn" onclick="batchUploadPool()" style="display:none">上传共享池</button>
 </div><div id="restoremsg" class="msg"></div>
 </div>
 </div>
@@ -3976,7 +3976,7 @@ button{min-height:42px}.sheet{max-width:640px}}
 <div class="row"><span class="grow crumbs" id="curpath" style="padding-top:0">/</span>
 <button class="small grey" onclick="loadList()">刷新</button></div>
 <div class="row"><input id="genfilter" class="grow" placeholder="筛选本层文件或文件夹…" oninput="renderGenEntries()"></div>
-<div class="row"><button class="small grey" onclick="genCheckAll(true)">全选</button><button class="small grey" onclick="genCheckAll(false)">全不选</button><button class="small green" id="genbatchbtn" onclick="batchGenOl()">批量生成 CAS</button><button class="small poolupbtn" onclick="batchGenOl(true)" style="display:none">生成并上传共享池</button></div>
+<div class="row"><button class="small grey" onclick="genCheckAll(true)">全选</button><button class="small grey" onclick="genCheckAll(false)">全不选</button><button class="small green" id="genbatchbtn" onclick="batchGenOl()">批量生成 CAS</button><button class="small poolupbtn" onclick="batchGenOl(true)" style="display:none">生成并上传</button></div>
 <label class="mut"><input type="checkbox" id="upback" style="width:auto" checked> 生成后,CAS文件保存至同目录</label>
 <div id="entries"></div>
 <div class="row"><button class="small grey" onclick="goUp()">⬆ 上级</button><button class="small grey" onclick="genMkdir('189')">＋ 新建目录</button></div></div>
@@ -3984,7 +3984,7 @@ button{min-height:42px}.sheet{max-width:640px}}
 <div class="row"><span class="grow crumbs" id="m139crumbs" style="padding-top:0">移动云盘</span>
 <button class="small grey" onclick="loadM139()">刷新</button></div>
 <div class="row"><input id="genfilter139" class="grow" placeholder="筛选本层文件或文件夹…" oninput="renderM139Entries()"></div>
-<div class="row"><button class="small grey" onclick="genCheckAll139(true)">全选</button><button class="small grey" onclick="genCheckAll139(false)">全不选</button><button class="small green" id="genbatchbtn139" onclick="batchGen139()">批量生成 CAS</button><button class="small poolupbtn" onclick="batchGen139(true)" style="display:none">生成并上传共享池</button></div>
+<div class="row"><button class="small grey" onclick="genCheckAll139(true)">全选</button><button class="small grey" onclick="genCheckAll139(false)">全不选</button><button class="small green" id="genbatchbtn139" onclick="batchGen139()">批量生成 CAS</button><button class="small poolupbtn" onclick="batchGen139(true)" style="display:none">生成并上传</button></div>
 <label class="mut"><input type="checkbox" id="upback139" style="width:auto" checked> 生成后,CAS文件保存至同目录</label>
 <div id="m139entries"></div>
 <div class="row"><button class="small grey" onclick="m139UpBtn()">⬆ 上级</button><button class="small grey" onclick="genMkdir('139')">＋ 新建目录</button></div></div>
@@ -4007,11 +4007,11 @@ button{min-height:42px}.sheet{max-width:640px}}
 <button class="small grey" onclick="scanCheckAll(true)">全选可还原</button>
 <button class="small grey" onclick="scanCheckAll(false)">全不选</button>
 <span class="mut">「全选可还原」仅选择可还原条目</span></div>
-<div class="row"><button class="green" onclick="pushScanToRestore()">⬆ 推送到还原区</button>
+<div class="row"><button class="green" onclick="pushScanToRestore()">推送还原区</button>
 <button onclick="restoreScanInPlace()">原目录还原</button>
 <button onclick="scanGenStrm()">生成 STRM</button>
-<button class="poolupbtn" onclick="scanUploadPool()" style="display:none">上传到共享池</button>
-<button class="grey" onclick="downloadScanZip()">⬇ 打包下载所选</button></div>
+<button class="poolupbtn" onclick="scanUploadPool()" style="display:none">上传共享池</button>
+<button class="grey" onclick="downloadScanZip()">打包下载</button></div>
 <div id="scanrestoremsg" class="msg"></div>
 </div>
 </div></div>
@@ -4025,11 +4025,11 @@ button{min-height:42px}.sheet{max-width:640px}}
 <div id="inboxlist"></div>
 <div id="inboxbtns" style="display:none">
 <div class="row" id="inboxselrow"></div>
-<div class="row"><button class="green" onclick="pushInboxToRestore()">⬆ 推送到还原区</button>
-<button class="grey" onclick="downloadInboxZip()">⬇ 打包下载所选</button>
+<div class="row"><button class="green" onclick="pushInboxToRestore()">推送还原区</button>
+<button class="grey" onclick="downloadInboxZip()">打包下载</button>
 <button class="grey" onclick="deleteInboxSel()">删除所选</button>
 <button class="grey" onclick="clearInbox()">清空收件箱</button></div>
-<div class="row"><button onclick="openInboxBatchSave()">批量另存到网盘</button>
+<div class="row"><button onclick="openInboxBatchSave()">批量另存</button>
 <button onclick="inboxGenStrm()">生成 STRM</button></div>
 </div>
 </div></div>
@@ -4068,10 +4068,10 @@ button{min-height:42px}.sheet{max-width:640px}}
 <div id="tab-follows" style="display:none"><div class="card"><h2>追剧列表</h2>
 <div class="mut">按设置里的 cron 自动检查新集并更新 STRM。</div>
 <div id="strmfollows"></div>
-<div class="row"><button class="small grey" onclick="strmCheckNow()">立即检查更新</button>
-<button class="small grey" onclick="strmCleanupNow()">清理超期文件</button>
+<div class="row"><button class="small grey" onclick="strmCheckNow()">检查更新</button>
+<button class="small grey" onclick="strmCleanupNow()">清理超期</button>
 <button class="small grey" onclick="strmAuditNow()">比对补漏 CAS</button>
-<button class="small grey" onclick="strmClearNow()">清空中转目录</button>
+<button class="small grey" onclick="strmClearNow()">清空中转</button>
 <span id="strmcheckmsg" class="msg"></span></div></div></div>
 
 <div id="tab-settings" style="display:none">
@@ -4173,7 +4173,7 @@ button{min-height:42px}.sheet{max-width:640px}}
 <details><summary class="mut">诊断信息(接口结构,仅字段名)</summary>
 <div class="mut">连接或浏览后若显示异常,把下面内容复制发给维护者对齐字段;不含令牌与账号信息。</div>
 <textarea id="pooldiag" rows="6" readonly placeholder="暂无"></textarea>
-<div class="row"><button class="small grey" onclick="poolLoadDiag()">刷新诊断信息</button></div></details>
+<div class="row"><button class="small grey" onclick="poolLoadDiag()">刷新诊断</button></div></details>
 </div>
 <div class="card"><h2>🔒 页面与安全</h2>
 <label class="mut">页面访问口令 <span id="pwstate" class="kv"></span></label>
@@ -4426,8 +4426,8 @@ async function scanUploadPool(){
   const picked=[];
   scanItems.forEach((it,i)=>{ const c=document.querySelector('.scanchk[data-i="'+i+'"]'); if(c && c.checked) picked.push(it); });
   if(!picked.length){alert('请先勾选要上传的 CAS');return;}
-  if(!await askConfirm('把所选 '+picked.length+' 份 CAS 上传到共享池?'))return;
-  const msg=$('scanmsg'); msg.textContent='正在上传到共享池...';
+  if(!await askConfirm('把所选 '+picked.length+' 份 CAS 上传共享池?'))return;
+  const msg=$('scanmsg'); msg.textContent='正在上传共享池...';
   try{
     const d=await api('/api/pool/upload',
       {items:picked.map(it=>({b64:it.b64,name:it.name}))});
@@ -4614,8 +4614,8 @@ async function confirmGenStrm(){
 async function batchUploadPool(){
   const sel=batchItems.filter(it=>it.checked);
   if(!sel.length){alert('请先勾选要上传的 CAS');return;}
-  if(!await askConfirm('把所选 '+sel.length+' 份 CAS 上传到共享池?'))return;
-  const msg=$('restoremsg'); msg.textContent='正在上传到共享池...';
+  if(!await askConfirm('把所选 '+sel.length+' 份 CAS 上传共享池?'))return;
+  const msg=$('restoremsg'); msg.textContent='正在上传共享池...';
   try{
     const d=await api('/api/pool/upload',
       {items:sel.map(it=>({b64:it.b64,name:it.name}))});
@@ -4990,7 +4990,7 @@ function revealPoolCard(){
   $('poolcard').scrollIntoView({behavior:'smooth'});
 }
 async function strmClearNow(){
-  if(!await askConfirm('清空中转目录全部文件?已还原的集下次播放会重新还原并消耗配额。')) return;
+  if(!await askConfirm('清空中转全部文件?已还原的集下次播放会重新还原并消耗配额。')) return;
   $('strmcheckmsg').innerHTML='<span class=mut>清空中…</span>';
   const d=await api('/api/pool/strm/clear', {});
   $('strmcheckmsg').innerHTML=d.ok? '<span class=good>已删除 '+d.data.removed+' 个文件</span>'
@@ -5945,7 +5945,7 @@ async function uploadJobsPool(){
   Array.from(checkedJobIds).forEach(id=>{ const g=genResults[id];
     if(g) items.push({b64:g.b64, name:(g.name||'file')+'.cas'}); });
   if(!items.length){alert('请先勾选已生成的 CAS 任务');return;}
-  if(!await askConfirm('把所选 '+items.length+' 份 CAS 上传到共享池?'))return;
+  if(!await askConfirm('把所选 '+items.length+' 份 CAS 上传共享池?'))return;
   try{
     const d=await api('/api/pool/upload',{items:items});
     alert('上传完成:'+JSON.stringify(d.data||d));
@@ -6028,7 +6028,7 @@ async function loadJobs(){
   d.data.forEach(j=>{ jobRecords[j.id]=j; if(j.status==='done'&&j.result&&j.result.cas_b64) genResults[j.id]={name:j.result.name, b64:j.result.cas_b64}; });
   checkedJobIds=new Set(Array.from(checkedJobIds).filter(id=>jobRecords[id]));
   $('jobs').innerHTML =
-    '<div class=row style="flex-wrap:wrap"><label><input type="checkbox" style="width:auto" onchange="jobsAll(this.checked)"> <b>全选</b></label><span class=grow></span><button class="small green" onclick="downloadJobsZip()">批量下载 CAS</button><button class="small" onclick="openGenBatchSave()">批量另存到网盘</button>'+(SETTINGS.pool_authorized&&SETTINGS.pool_username?'<button class="small" onclick="uploadJobsPool()">批量上传共享池</button>':'')+'<span style="display:none"></span><button class="small grey" onclick="deleteJobCas()">批量删除 CAS</button><button class="small grey" onclick="deleteJobSources()">删除源文件</button><button class="small grey" onclick="clearJobs(false)">清空已选</button><button class="small grey" onclick="clearJobs(true)">全部清空</button></div>'
+    '<div class=row style="flex-wrap:wrap"><label><input type="checkbox" style="width:auto" onchange="jobsAll(this.checked)"> <b>全选</b></label><span class=grow></span><button class="small green" onclick="downloadJobsZip()">批量下载 CAS</button><button class="small" onclick="openGenBatchSave()">批量另存</button>'+(SETTINGS.pool_authorized&&SETTINGS.pool_username?'<button class="small" onclick="uploadJobsPool()">批量上传</button>':'')+'<span style="display:none"></span><button class="small grey" onclick="deleteJobCas()">批量删除 CAS</button><button class="small grey" onclick="deleteJobSources()">删除源文件</button><button class="small grey" onclick="clearJobs(false)">清空已选</button><button class="small grey" onclick="clearJobs(true)">全部清空</button></div>'
     + d.data.map(j=>
     '<div data-kw="'+esc(j.title+' '+(j.path||''))+'" style="margin:8px 0"><div><label><input type="checkbox" class="jobchk" data-id="'+j.id+'" style="width:auto" onchange="jobCheckChanged(this)"'+(checkedJobIds.has(j.id)? ' checked':'')+'> '+esc(j.title)+'</label></div>'
     +(j.path? '<div class=kv>📁 '+esc(j.path)+'</div>':'')+
@@ -6037,7 +6037,7 @@ async function loadJobs(){
     (j.result&&j.result.items? '<details data-jid="'+j.id+'"'+(openJobDetails.has(j.id)?' open':'')+' ontoggle="if(this.open)openJobDetails.add(this.dataset.jid);else openJobDetails.delete(this.dataset.jid)"><summary class=mut>展开明细('+j.result.items.length+')</summary>'+j.result.items.map(x=>'<div class=mut>'+esc(x.path||x.name)+'<br>'+esc(x.state)+(x.uploaded_to? '<br><span class=good>已保存至 '+esc(x.uploaded_to)+'</span>':'')+(x.b64? ' <a download="'+esc(x.name+'.cas')+'" href="data:text/plain;base64,'+x.b64+'"><button class="small green">⬇ 下载 .cas</button></a>':'')+'</div>').join('')+'</details>':'')+
     (j.result&&j.result.pool_upload? '<div class=good>共享池上传:入库 '+(j.result.pool_upload.accepted||0)+' · 重复 '+(j.result.pool_upload.duplicated||0)+' · 待处理 '+(j.result.pool_upload.staged||0)+' · 失败 '+(j.result.pool_upload.failed||0)+'</div>':'')+
     (j.result&&j.result.pool_upload_error? '<div class=err>共享池上传失败:'+esc(j.result.pool_upload_error)+'</div>':'')+
-    (j.status==='done'&&j.result? '<div class=good>生成完成'+(j.result.uploaded_to? ' · 已保存至 '+esc(j.result.uploaded_to):'')+(j.result.source_deleted? ' · 源文件已删除':'')+(j.result.cas_deleted? ' · CAS 文件已从原目录删除':'')+'</div>'+(j.result.cas_b64? '<div class=row style="margin-top:6px"><a download="'+esc((j.result.name||'file')+'.cas')+'" href="data:text/plain;base64,'+j.result.cas_b64+'"><button class="small green">⬇ 下载 .cas</button></a><button class="small" onclick="pushGenToRestore(\''+j.id+'\',this)">⬆ 推送到还原区</button></div>':''):'')+
+    (j.status==='done'&&j.result? '<div class=good>生成完成'+(j.result.uploaded_to? ' · 已保存至 '+esc(j.result.uploaded_to):'')+(j.result.source_deleted? ' · 源文件已删除':'')+(j.result.cas_deleted? ' · CAS 文件已从原目录删除':'')+'</div>'+(j.result.cas_b64? '<div class=row style="margin-top:6px"><a download="'+esc((j.result.name||'file')+'.cas')+'" href="data:text/plain;base64,'+j.result.cas_b64+'"><button class="small green">⬇ 下载 .cas</button></a><button class="small" onclick="pushGenToRestore(\''+j.id+'\',this)">推送还原区</button></div>':''):'')+
     '</div>').join('');
   applyJobFilter();
 }

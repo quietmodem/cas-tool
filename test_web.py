@@ -1074,9 +1074,9 @@ def main():
           and "'scan'" in html)
     check("扫描块已移出还原页",
           html.index("扫描网盘CAS") > html.index('id="tab-scan"'))
-    check("批量打包下载齐备", all(x in html for x in
+    check("打包下载齐备", all(x in html for x in
           ["downloadScanZip", "downloadJobsZip", "makeZip", "crc32",
-           "dedupeNames", "cas-scan.zip", "cas-jobs.zip", "打包下载所选",
+           "dedupeNames", "cas-scan.zip", "cas-jobs.zip", "打包下载",
            "批量下载 CAS"]))
     check("删除与清空使用确认对话框", all(x in html for x in
           ["askConfirm", "confirmbox", "confirmDone"])
