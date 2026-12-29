@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.24"
+VERSION = "2.45.25"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -3883,9 +3883,9 @@ button.grey{font-weight:500}
 .wrap{padding-bottom:calc(56px + env(safe-area-inset-bottom))}
 .tabbar{overflow-x:auto;scrollbar-width:none}.tabbar::-webkit-scrollbar{display:none}
 .tabbtn{white-space:nowrap;padding:11px 10px}
-#followgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:10px;align-items:start}
+#followgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:10px;align-items:start;align-content:start}
 #poolgrid{display:grid!important;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));align-items:start}
-#poolgrid>div{width:auto!important}
+#poolgrid>div{width:auto!important;height:auto!important;align-self:start}
 #poolgrid img,#poolgrid>div>div{width:100%!important;height:auto!important;aspect-ratio:2/3}
 @media (min-width:768px){.wrap{max-width:980px;padding:24px 24px 64px}
 #poolgrid{grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:14px!important}
