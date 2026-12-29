@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.26"
+VERSION = "2.45.27"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -3888,10 +3888,10 @@ button.grey{font-weight:500}
 #poolgrid>div{width:104px!important}
 #poolgrid img{width:104px!important;height:156px!important}
 @media (min-width:768px){.wrap{max-width:980px;padding:24px 24px 64px}
-#poolgrid{gap:14px!important}#poolgrid>div{width:132px!important}#poolgrid>div>div{width:132px!important;height:198px!important}#poolgrid img{width:132px!important;height:198px!important}
+#poolgrid{gap:14px!important}#poolgrid>div{width:132px!important}#poolgrid>div>div:first-child{width:132px!important;height:198px!important}#poolgrid img{width:132px!important;height:198px!important}
 button{min-height:42px}.sheet{max-width:640px}}
 @media (min-width:1200px){.wrap{max-width:1180px}
-#poolgrid>div{width:148px!important}#poolgrid>div>div{width:148px!important;height:222px!important}#poolgrid img{width:148px!important;height:222px!important}}
+#poolgrid>div{width:148px!important}#poolgrid>div>div:first-child{width:148px!important;height:222px!important}#poolgrid img{width:148px!important;height:222px!important}}
 @media (max-width:480px){.wrap{padding:12px 10px 48px}button{padding:11px 12px}
 #poolgrid{gap:8px!important}#poolgrid>div{width:calc(33.33% - 6px)!important}#poolgrid img{width:100%!important;height:auto!important;aspect-ratio:2/3}.card{padding:14px}}
 </style></head><body><div class="wrap">
