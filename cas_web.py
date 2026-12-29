@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.18"
+VERSION = "2.45.19"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -3872,11 +3872,11 @@ button:disabled{opacity:.35}
 <div class="card"><div id="status" class="msg">检查连接中…</div></div>
 
 <div class="tabbar">
+<button id="tabbtn-pool" class="tabbtn" onclick="switchTab('pool')" style="display:none">共享池</button>
 <button id="tabbtn-restore" class="tabbtn on" onclick="switchTab('restore')">CAS 还原</button>
 <button id="tabbtn-gen" class="tabbtn" onclick="switchTab('gen')">CAS 生成</button>
 <button id="tabbtn-scan" class="tabbtn" onclick="switchTab('scan')">CAS 扫描</button>
 <button id="tabbtn-inbox" class="tabbtn" onclick="switchTab('inbox')">收件箱</button>
-<button id="tabbtn-pool" class="tabbtn" onclick="switchTab('pool')" style="display:none">共享池</button>
 <button id="tabbtn-settings" class="tabbtn" onclick="switchTab('settings')">设置</button>
 </div>
 
