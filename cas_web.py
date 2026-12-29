@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.27"
+VERSION = "2.45.28"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -2587,13 +2587,24 @@ def strm_follow_check_once(host=""):
             try:
                 meta = (pool_series(item["tmdb_id"], "tv", "")
                         .get("meta") or {})
-                if meta.get("is_completed") and not meta.get("gap"):
+                queue = _strm_prefetch_load()
+                cas_done = not any(q.get("title") == item.get("title")
+                                   for q in queue)
+                if (meta.get("is_completed") and not meta.get("gap")
+                        and cas_done):
                     item["_done"] = True
                     updates.append({"title": item.get("title"),
                                     "old": count, "new": count,
                                     "completed": True})
             except Exception:  # noqa: BLE001
                 pass
+        if (item.get("media_type") == "movie" and count > 0
+                and not item.get("pending")):
+            queue = _strm_prefetch_load()
+            if not any(q.get("title") == item.get("title") for q in queue):
+                item["_done"] = True
+                updates.append({"title": item.get("title"), "old": count,
+                                "new": count, "completed": True})
         time.sleep(2)
     items = [x for x in items if not x.pop("_done", False)]
     with _STRM_FOLLOW_LOCK:
