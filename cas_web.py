@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.15"
+VERSION = "2.45.16"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -3520,6 +3520,15 @@ class Handler(BaseHTTPRequestHandler):
                                         "msg": str(e)[:300]})
                 deleted = sum(1 for r in results if r["ok"])
                 return self.ok({"deleted": deleted, "results": results})
+            if path == "/api/cleanup-uuid-cas":
+                import re as _re
+                root = (body.get("path") or "").rstrip("/")
+                names = [e["name"] for e in ol_list(root, refresh=True)
+                         if _re.fullmatch(r"[0-9a-f-]{36}\.cas", e["name"])]
+                for i in range(0, len(names), 100):
+                    ol_post("/fs/remove",
+                            {"dir": root, "names": names[i:i + 100]})
+                return self.ok({"removed": len(names)})
             if path == "/api/jobs/cancel":
                 _JOB_CANCEL.add(body.get("id") or "")
                 return self.ok({"cancelled": body.get("id")})
