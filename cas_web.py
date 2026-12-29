@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.22"
+VERSION = "2.45.23"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -3867,6 +3867,11 @@ textarea{min-height:64px}
 .sheet{background:#fff;border-radius:12px;padding:18px;width:100%;max-width:560px;max-height:88vh;overflow:auto;box-shadow:0 16px 48px rgba(0,0,0,.28)}
 @media (prefers-color-scheme:dark){body{background:#141412;color:#ece9df}.card{background:#1f1f1d!important;border-color:#35342c!important;box-shadow:none!important}h1{border-bottom-color:#ece9df}input,textarea,select{background:#28281f!important;color:#ece9df;border-color:#403f35!important}.tabbar{background:#28281f!important}.tabbtn{color:#a49d8a!important}.tabbtn.on{background:#3b3a30!important;color:#fff!important;box-shadow:none!important}button{background:#ece9df;color:#141412}button.grey{background:#33322a!important;color:#ece9df!important;border-color:#48473c!important}button.green{background:#1e8a52!important;color:#fff!important}.crumb{background:#22301f!important;color:#a5d3b2!important}.row{border-color:#2d2d28!important}.dirrow:active{background:#22301f!important}.sheet{background:#1f1f1d}.dropzone{background:#22221c;border-color:#4a493e;color:#a49d8a}}
 button:disabled{opacity:.35}
+#tab-settings label.mut{display:block;margin:12px 0 2px;font-size:13px;font-weight:600;color:inherit}
+#tab-settings h2{border-bottom:1px solid #e5e1d5;padding-bottom:8px}
+#pooldetail:not(:empty){position:fixed;inset:0;z-index:60;background:rgba(22,20,14,.5);overflow:auto;padding:4vh 12px}
+#pooldetail:not(:empty)>*{background:#fff;border-radius:12px;padding:18px;max-width:720px;margin:0 auto}
+@media (prefers-color-scheme:dark){#pooldetail:not(:empty)>*{background:#1f1f1d}}
 button{border-radius:9px;letter-spacing:.3px;transition:opacity .15s,transform .05s}
 button:active{transform:scale(.98)}
 button.green{background:#177245}
@@ -3878,7 +3883,7 @@ button.grey{font-weight:500}
 .wrap{padding-bottom:calc(56px + env(safe-area-inset-bottom))}
 .tabbar{overflow-x:auto;scrollbar-width:none}.tabbar::-webkit-scrollbar{display:none}
 .tabbtn{white-space:nowrap;padding:11px 10px}
-#poolgrid{display:grid!important;grid-template-columns:repeat(auto-fill,minmax(104px,1fr))}
+#poolgrid{display:grid!important;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));align-items:start}
 #poolgrid>div{width:auto!important}
 #poolgrid img,#poolgrid>div>div{width:100%!important;height:auto!important;aspect-ratio:2/3}
 @media (min-width:768px){.wrap{max-width:980px;padding:24px 24px 64px}
@@ -3894,6 +3899,7 @@ button{min-height:42px}.sheet{max-width:640px}}
 
 <div class="tabbar">
 <button id="tabbtn-pool" class="tabbtn" onclick="switchTab('pool')" style="display:none">共享池</button>
+<button id="tabbtn-follows" class="tabbtn" onclick="switchTab('follows')" style="display:none">追剧</button>
 <button id="tabbtn-restore" class="tabbtn on" onclick="switchTab('restore')">CAS 还原</button>
 <button id="tabbtn-gen" class="tabbtn" onclick="switchTab('gen')">CAS 生成</button>
 <button id="tabbtn-scan" class="tabbtn" onclick="switchTab('scan')">CAS 扫描</button>
@@ -4043,6 +4049,15 @@ button{min-height:42px}.sheet{max-width:640px}}
 <div id="pooldetail"></div>
 </div></div>
 
+<div id="tab-follows" style="display:none"><div class="card"><h2>追剧列表</h2>
+<div class="mut">按设置里的 cron 自动检查新集并更新 STRM。</div>
+<div id="strmfollows"></div>
+<div class="row"><button class="small grey" onclick="strmCheckNow()">立即检查更新</button>
+<button class="small grey" onclick="strmCleanupNow()">清理超期文件</button>
+<button class="small grey" onclick="strmAuditNow()">比对补漏 CAS</button>
+<button class="small grey" onclick="strmClearNow()">清空中转目录</button>
+<span id="strmcheckmsg" class="msg"></span></div></div></div>
+
 <div id="tab-settings" style="display:none">
 <div class="card"><h2>☁️ 天翼云盘</h2>
 <label class="mut"><input type="checkbox" id="cfgen189" style="width:auto" checked> <b>启用天翼云盘</b>(停用后,各页面隐藏天翼相关选项,顶部状态显示未启用)</label>
@@ -4139,13 +4154,6 @@ button{min-height:42px}.sheet{max-width:640px}}
 <div class="row"><span class="mut">每批</span><input id="cfgstrmpfbatch" type="number" min="1" placeholder="3" style="width:70px">
 <span class="mut">集,间隔</span><input id="cfgstrmpfinterval" type="number" min="1" placeholder="5" style="width:70px">
 <span class="mut">分钟</span></div>
-<label class="mut">追剧列表(按上方 cron 自动检查新集并更新 STRM)</label>
-<div id="strmfollows"></div>
-<div class="row"><button class="small grey" onclick="strmCheckNow()">立即检查更新</button>
-<button class="small grey" onclick="strmCleanupNow()">清理超期文件</button>
-<button class="small grey" onclick="strmAuditNow()">比对补漏 CAS</button>
-<button class="small grey" onclick="strmClearNow()">清空中转目录</button>
-<span id="strmcheckmsg" class="msg"></span></div>
 <details><summary class="mut">诊断信息(接口结构,仅字段名)</summary>
 <div class="mut">连接或浏览后若显示异常,把下面内容复制发给维护者对齐字段;不含令牌与账号信息。</div>
 <textarea id="pooldiag" rows="6" readonly placeholder="暂无"></textarea>
@@ -4511,7 +4519,7 @@ dz.addEventListener('drop',e=>{ const fs=e.dataTransfer.files; if(fs && fs.lengt
 ['dragover','drop'].forEach(ev=>window.addEventListener(ev,e=>e.preventDefault()));
 let pickerPath='/', pickerTarget='target189', pickerScope=null;
 function switchTab(name){
-  for(const n of ['restore','gen','scan','inbox','pool','settings']){
+  for(const n of ['restore','gen','scan','inbox','pool','follows','settings']){
     $('tab-'+n).style.display = n===name? 'block':'none';
     $('tabbtn-'+n).classList.toggle('on', n===name);
   }
@@ -4810,8 +4818,8 @@ async function poolOpenDetail(i, season){
       +'<div id="poolissuemsg" class="msg"></div>';
   }
   html+='</div>';
+  html=html.replace('</h2>','</h2><button class="small grey" style="float:right" onclick="document.getElementById(\'pooldetail\').innerHTML=\'\'">关闭</button>');
   $('pooldetail').innerHTML=html;
-  $('pooldetail').scrollIntoView({behavior:'smooth'});
   poolRefreshFollowBtn();
 }
 function poolClearFilter(){ $('poolfilter').value=''; applyPoolFilter(); }
@@ -5182,6 +5190,7 @@ async function loadSettings(){
   $('cfgstrmpfinterval').value=SETTINGS.strm_prefetch_interval||'5';
   $('strmtokenstate').textContent=SETTINGS.strm_token_set? '解析令牌已生成' : '解析令牌未生成(首次生成 STRM 时自动创建)';
   $('tabbtn-pool').style.display = SETTINGS.pool_authorized? '' : 'none';
+  $('tabbtn-follows').style.display = SETTINGS.pool_authorized? '' : 'none';
   if(!window._defaultTabDone){ window._defaultTabDone=true;
     if(SETTINGS.pool_authorized) switchTab('pool'); }
   document.querySelectorAll('.poolupbtn').forEach(b=>
