@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.32"
+VERSION = "2.45.33"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -3818,6 +3818,7 @@ class Handler(BaseHTTPRequestHandler):
 
 LOGIN_HTML = """<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20viewBox%3D%270%200%2064%2064%27%3E%3Crect%20width%3D%2764%27%20height%3D%2764%27%20rx%3D%2714%27%20fill%3D%27%23177245%27/%3E%3Ctext%20x%3D%2732%27%20y%3D%2742%27%20font-family%3D%27Georgia%2Cserif%27%20font-size%3D%2726%27%20font-weight%3D%27bold%27%20fill%3D%27%23fdfcf8%27%20text-anchor%3D%27middle%27%3ECAS%3C/text%3E%3C/svg%3E">
 <title>CAS 工具 · 登录</title><style>
 body{font-family:-apple-system,system-ui,sans-serif;margin:0;background:#f7f5ef;color:#1c1c1a}
 .wrap{max-width:420px;margin:15vh auto;padding:20px}
@@ -3838,6 +3839,7 @@ document.getElementById('pw').addEventListener('keydown',e=>{if(e.key==='Enter')
 
 INDEX_HTML = r"""<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20viewBox%3D%270%200%2064%2064%27%3E%3Crect%20width%3D%2764%27%20height%3D%2764%27%20rx%3D%2714%27%20fill%3D%27%23177245%27/%3E%3Ctext%20x%3D%2732%27%20y%3D%2742%27%20font-family%3D%27Georgia%2Cserif%27%20font-size%3D%2726%27%20font-weight%3D%27bold%27%20fill%3D%27%23fdfcf8%27%20text-anchor%3D%27middle%27%3ECAS%3C/text%3E%3C/svg%3E">
 <title>CAS 双云工具</title><style>
 :root{color-scheme:light dark}
 *{box-sizing:border-box}
