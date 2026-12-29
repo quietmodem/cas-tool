@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.36"
+VERSION = "2.45.37"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -4941,7 +4941,7 @@ async function poolToggleFollow(){
     title:poolDetailTitle||it.title||'', year:it.year||'', poster:it.poster||''});
   if(d.ok){
     $('poolissuemsg').innerHTML='<span class=good>'+(remove? '已取消追剧'
-      : '已加入追剧,生成 '+d.data.count+' 个 STRM,每天自动检查新集')+'</span>';
+      : '已加入追剧,共 '+(d.data.episodes??d.data.count)+' 集,生成 '+d.data.count+' 个 STRM,每天自动检查新集')+'</span>';
     poolRefreshFollowBtn(); loadStrmFollows();
   } else $('poolissuemsg').innerHTML='<span class=err>'+esc(d.msg)+'</span>';
 }
