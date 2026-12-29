@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.30"
+VERSION = "2.45.31"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -4824,9 +4824,9 @@ async function poolOpenDetail(i, season){
       '<div data-kw="'+esc(e.name+' '+(e.quality||''))+'"><label><input type="checkbox" class="poolchk" data-i="'+j+'" style="width:auto"> '
       +esc(e.name)+'</label> <span class=mut>'+poolFmtSize(e.size)+'</span></div>'
     ).join('')+'</div>';
-    html+='<div class="row"><button class="green" onclick="poolIssueSelected()">⬆ 取用所选 CAS 到还原区</button>'
-      +'<button onclick="openPoolSave()">另存所选 CAS 到网盘</button>'
-      +'<button onclick="openPoolRestore()">还原所选到网盘目录</button>'
+    html+='<div class="row"><button class="green" onclick="poolIssueSelected()">取用 CAS</button>'
+      +'<button onclick="openPoolSave()">另存 CAS</button>'
+      +'<button onclick="openPoolRestore()">还原到网盘</button>'
       +'<button onclick="poolGenStrm()">生成 STRM</button>'
       +'<button id="poolfollowbtn" onclick="poolToggleFollow()">追剧</button></div>'
       +'<div id="poolissuemsg" class="msg"></div>';
