@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.19"
+VERSION = "2.45.20"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -5161,6 +5161,8 @@ async function loadSettings(){
   $('cfgstrmpfinterval').value=SETTINGS.strm_prefetch_interval||'5';
   $('strmtokenstate').textContent=SETTINGS.strm_token_set? '解析令牌已生成' : '解析令牌未生成(首次生成 STRM 时自动创建)';
   $('tabbtn-pool').style.display = SETTINGS.pool_authorized? '' : 'none';
+  if(!window._defaultTabDone){ window._defaultTabDone=true;
+    if(SETTINGS.pool_authorized) switchTab('pool'); }
   document.querySelectorAll('.poolupbtn').forEach(b=>
     b.style.display = (SETTINGS.pool_authorized && SETTINGS.pool_username)? '' : 'none');
   $('poolcard').style.display =
