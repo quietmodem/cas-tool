@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.23"
+VERSION = "2.45.24"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -2532,7 +2532,7 @@ def pool_strm_follow(body, host):
                     "media_type": body.get("media_type") or "",
                     "title": body.get("title") or "",
                     "year": body.get("year") or "",
-                    "count": 0, "pending": True,
+                    "count": 0, "pending": True, "poster": body.get("poster") or "",
                     "last_check": int(time.time()), "last_new": 0}
             items = [x for x in items if str(x.get("tmdb_id")) != tmdb_id]
             items.append(item)
@@ -2544,7 +2544,7 @@ def pool_strm_follow(body, host):
                 "media_type": body.get("media_type") or "",
                 "title": body.get("title") or "",
                 "year": body.get("year") or "",
-                "count": gen["count"],
+                "count": gen["count"], "poster": body.get("poster") or "",
                 "last_check": int(time.time()),
                 "last_new": int(time.time())}
         items = [x for x in items if str(x.get("tmdb_id")) != tmdb_id]
@@ -3883,6 +3883,7 @@ button.grey{font-weight:500}
 .wrap{padding-bottom:calc(56px + env(safe-area-inset-bottom))}
 .tabbar{overflow-x:auto;scrollbar-width:none}.tabbar::-webkit-scrollbar{display:none}
 .tabbtn{white-space:nowrap;padding:11px 10px}
+#followgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:10px;align-items:start}
 #poolgrid{display:grid!important;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));align-items:start}
 #poolgrid>div{width:auto!important}
 #poolgrid img,#poolgrid>div>div{width:100%!important;height:auto!important;aspect-ratio:2/3}
@@ -4915,22 +4916,31 @@ async function poolToggleFollow(){
   $('poolissuemsg').innerHTML='<span class=mut>'+(remove? '取消追剧中…' : '加入追剧并生成 STRM 中…')+'</span>';
   const d=await api('/api/pool/strm/follow', {action:remove? 'remove':'add',
     tmdb_id:it.tmdb_id, media_type:it.media_type||'',
-    title:poolDetailTitle||it.title||'', year:it.year||''});
+    title:poolDetailTitle||it.title||'', year:it.year||'', poster:it.poster||''});
   if(d.ok){
     $('poolissuemsg').innerHTML='<span class=good>'+(remove? '已取消追剧'
       : '已加入追剧,生成 '+d.data.count+' 个 STRM,每天自动检查新集')+'</span>';
     poolRefreshFollowBtn(); loadStrmFollows();
   } else $('poolissuemsg').innerHTML='<span class=err>'+esc(d.msg)+'</span>';
 }
+async function followOpenDetail(i){
+  const x=(window._followItems||[])[i]; if(!x) return;
+  poolItems=[{tmdb_id:x.tmdb_id,media_type:x.media_type,title:x.title,year:x.year,poster:x.poster}];
+  switchTab('pool'); poolOpenDetail(0);
+}
 async function loadStrmFollows(){
   const el=$('strmfollows'); if(!el) return;
   const d=await api('/api/pool/strm/follows');
   if(!d.ok){ el.innerHTML=''; return; }
   const items=d.data||[];
-  el.innerHTML=items.length? items.map(x=>
-    '<div class="row"><span class="grow">'+esc(x.title)+(x.pending? ' · 待收录蹲守中' : ' · '+x.count+' 集')+'</span>'
-    +'<button class="small grey" onclick="strmUnfollow(\''+esc(String(x.tmdb_id))+'\')">取消追剧</button></div>'
-  ).join('') : '<div class=mut>暂无追剧,在共享池详情页点「追剧」加入</div>';
+  window._followItems=items;
+  el.innerHTML=items.length? '<div id="followgrid">'+items.map((x,i)=>
+    '<div style="cursor:pointer" onclick="followOpenDetail('+i+')">'
+    +(x.poster? '<img src="'+esc(x.poster)+'" referrerpolicy="no-referrer" loading="lazy" style="width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:6px;background:#ddd" onerror="this.style.display=\'none\'">':'<div style="width:100%;aspect-ratio:2/3;border-radius:6px;background:#ddd"></div>')
+    +'<div style="font-size:.85em;margin-top:4px">'+esc(x.title)+'</div>'
+    +'<div class=mut style="font-size:.8em">'+(x.pending? '待收录蹲守中' : x.count+' 集')+'</div>'
+    +'<button class="small grey" onclick="event.stopPropagation();strmUnfollow(\''+esc(String(x.tmdb_id))+'\')">取消追剧</button></div>'
+  ).join('')+'</div>' : '<div class=mut>暂无追剧,在共享池详情页点「追剧」加入</div>';
 }
 async function strmUnfollow(tmdbId){
   await api('/api/pool/strm/follow', {action:'remove', tmdb_id:tmdbId});
