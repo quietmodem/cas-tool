@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.39"
+VERSION = "2.45.40"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1713,7 +1713,7 @@ def _pool_norm_item(base, x):
             "total_episodes": _pool_pick(
                 x, ("effective_episode_count", "episode_count",
                     "total_episodes")),
-            "in_pool": x.get("in_pool", True)}
+            "last_entry_at": x.get("last_entry_at"), "in_pool": x.get("in_pool", True)}
 
 
 _POOL_CACHE = {}
@@ -4759,8 +4759,9 @@ function renderPoolGrid(){
     +'<div style="position:relative;width:104px;height:156px">'
     +(it.poster? '<img src="'+esc(it.poster)+'" referrerpolicy="no-referrer" loading="lazy" style="width:104px;height:156px;object-fit:cover;border-radius:6px;background:#ddd" onerror="this.style.display=\'none\'">' : '<div style="width:104px;height:156px;border-radius:6px;background:#ddd"></div>')
     +(poolBadge(it)? '<span style="position:absolute;right:4px;bottom:4px;background:rgba(0,0,0,.65);color:#fff;font-size:.7em;padding:1px 5px;border-radius:4px">'+esc(poolBadge(it))+'</span>':'')
+    +((it.last_entry_at||'').slice(0,10)===new Date().toISOString().slice(0,10)? '<span style="position:absolute;right:4px;top:4px;background:#b7a6f5;color:#241b4d;font-size:.7em;font-weight:700;padding:1px 6px;border-radius:4px">NEW</span>':'')
     +'</div>'
-    +'<div style="font-size:.85em;margin-top:4px">'+esc(it.title)+'</div>'
+    +'<div style="font-size:.9em;font-weight:700;margin-top:4px">'+esc(it.title)+'</div>'
     +'<div class=mut style="font-size:.8em">'+esc(it.year||'')+(it.media_type==='tv'?' · 剧集':' · 电影')
     +(it.in_pool===false? ' · 未收录' : (it.media_type==='tv'?
       (it.gap>0? ' · <span style="color:#c0392b">缺 '+esc(it.gap)+' 集</span>'
