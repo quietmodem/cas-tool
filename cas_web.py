@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.48"
+VERSION = "2.45.49"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -3126,8 +3126,8 @@ def strm_follow_loop():
     while True:
         try:
             expr = (load_settings().get("strm_check_cron") or "0 4 * * *").strip()
-            stamp = time.strftime("%Y-%m-%d %H:%M")
-            if stamp != last_run and _cron_match(expr, _dt.datetime.now()):
+            stamp = time.strftime("%Y-%m-%d %H:%M", time.gmtime(time.time() + 8 * 3600))
+            if stamp != last_run and _cron_match(expr, _dt.datetime.utcnow() + _dt.timedelta(hours=8)):
                 last_run = stamp
                 strm_follow_check_once()
                 strm_temp_cleanup()
@@ -4789,7 +4789,7 @@ function renderPoolGrid(){
     +(poolBadge(it)? '<span style="background:rgba(0,0,0,.65);color:#fff;font-size:.7em;padding:1px 5px;border-radius:4px">'+esc(poolBadge(it))+'</span>':'')
     +(poolHdrBadge(it)? '<span style="background:#f5c518;color:#1a1a1a;font-size:.7em;font-weight:700;padding:1px 5px;border-radius:4px">'+esc(poolHdrBadge(it))+'</span>':'')
     +'</span>'
-    +((it.last_entry_at||'').slice(0,10)===new Date().toISOString().slice(0,10)? '<span style="position:absolute;right:4px;top:4px;background:#b7a6f5;color:#241b4d;font-size:.7em;font-weight:700;padding:1px 6px;border-radius:4px">NEW</span>':'')
+    +(it.last_entry_at&&new Date(it.last_entry_at).toLocaleDateString('sv',{timeZone:'Asia/Shanghai'})===new Date().toLocaleDateString('sv',{timeZone:'Asia/Shanghai'})? '<span style="position:absolute;right:4px;top:4px;background:#b7a6f5;color:#241b4d;font-size:.7em;font-weight:700;padding:1px 6px;border-radius:4px">NEW</span>':'')
     +'</div>'
     +'<div style="font-size:.9em;font-weight:700;margin-top:4px">'+esc(it.title)+'</div>'
     +'<div class=mut style="font-size:.8em">'+esc(it.year||'')+(it.media_type==='tv'?' · 剧集':' · 电影')
