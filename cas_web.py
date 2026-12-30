@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.42"
+VERSION = "2.45.43"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -2287,6 +2287,10 @@ def pool_strm_generate(body, host):
     prefetch_items = []
     is_movie = str(body.get("media_type") or "").lower() == "movie"
     entries = _pool_best_entries(body, multi=True)
+    only = body.get("entry_ids")
+    if only:
+        only = {str(x) for x in only}
+        entries = [t for t in entries if str(t[2].get("entry_id")) in only]
     for season, episode, e in entries:
         if True:
             variant = e.get("_variant") or ""
@@ -5035,8 +5039,10 @@ async function strmClearNow(){
 async function poolGenStrm(){
   const it=poolItems[poolDetailIdx]; if(!it) return;
   $('poolissuemsg').innerHTML='<span class=mut>生成 STRM 中…</span>';
+  const sel=poolSelected();
   const d=await api('/api/pool/strm', {tmdb_id:it.tmdb_id, media_type:it.media_type||'',
-    title:poolDetailTitle||it.title||'', year:it.year||''});
+    title:poolDetailTitle||it.title||'', year:it.year||'',
+    entry_ids:sel.length? sel.map(e=>e.entry_id):undefined});
   if(d.ok) $('poolissuemsg').innerHTML='<span class=good>已生成 '+d.data.count+' 个 STRM 到 '+esc(d.data.dir)+'</span>';
   else $('poolissuemsg').innerHTML='<span class=err>生成 STRM 失败:'+esc(d.msg)+'</span>';
 }
