@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.40"
+VERSION = "2.45.41"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -4748,17 +4748,24 @@ function poolBadge(it){
   if(s.includes('2160')||s.includes('4k')) b='4K';
   else if(s.includes('1080')) b='1080P';
   else if(s.includes('720')) b='720P';
-  if(/dv|dovi|dolby/.test(s)) b+=' DV';
-  else if(s.includes('hdr10')) b+=' HDR10';
-  else if(s.includes('hdr')) b+=' HDR';
-  return b.trim();
+  return b;
+}
+function poolHdrBadge(it){
+  const s=(String(it.max_variant||'')+' '+(it.resolutions||[]).join(' ')).toLowerCase();
+  if(/dv|dovi|dolby/.test(s)) return 'DV';
+  if(s.includes('hdr10')) return 'HDR10';
+  if(s.includes('hdr')) return 'HDR';
+  return '';
 }
 function renderPoolGrid(){
   $('poolgrid').innerHTML = poolItems.map((it,i)=>
     '<div style="width:104px;cursor:pointer" onclick="poolOpenDetail('+i+')">'
     +'<div style="position:relative;width:104px;height:156px">'
     +(it.poster? '<img src="'+esc(it.poster)+'" referrerpolicy="no-referrer" loading="lazy" style="width:104px;height:156px;object-fit:cover;border-radius:6px;background:#ddd" onerror="this.style.display=\'none\'">' : '<div style="width:104px;height:156px;border-radius:6px;background:#ddd"></div>')
-    +(poolBadge(it)? '<span style="position:absolute;right:4px;bottom:4px;background:rgba(0,0,0,.65);color:#fff;font-size:.7em;padding:1px 5px;border-radius:4px">'+esc(poolBadge(it))+'</span>':'')
+    +'<span style="position:absolute;left:4px;bottom:4px;display:flex;gap:3px">'
+    +(poolBadge(it)? '<span style="background:rgba(0,0,0,.65);color:#fff;font-size:.7em;padding:1px 5px;border-radius:4px">'+esc(poolBadge(it))+'</span>':'')
+    +(poolHdrBadge(it)? '<span style="background:#f5c518;color:#1a1a1a;font-size:.7em;font-weight:700;padding:1px 5px;border-radius:4px">'+esc(poolHdrBadge(it))+'</span>':'')
+    +'</span>'
     +((it.last_entry_at||'').slice(0,10)===new Date().toISOString().slice(0,10)? '<span style="position:absolute;right:4px;top:4px;background:#b7a6f5;color:#241b4d;font-size:.7em;font-weight:700;padding:1px 6px;border-radius:4px">NEW</span>':'')
     +'</div>'
     +'<div style="font-size:.9em;font-weight:700;margin-top:4px">'+esc(it.title)+'</div>'
@@ -4837,6 +4844,15 @@ async function poolOpenDetail(i, season){
     html+='<div class="row" style="margin:6px 0"><input id="poolfilter" class="grow" placeholder="输入关键字筛选,多个关键字用空格分隔,如:S01E16 2160p" oninput="applyPoolFilter()">'
       +'<button class="small grey" onclick="poolClearFilter()">清除</button>'
       +'<span class=mut id="poolcount"></span></div>';
+    if(meta.media_type==='tv'&&meta.total_episodes){
+      const cnt={}; poolEntries.forEach(e=>{if(e.episode)cnt[e.episode]=(cnt[e.episode]||0)+1;});
+      html+='<div style="display:flex;flex-wrap:wrap;gap:6px;margin:8px 0">';
+      for(let ep=1;ep<=meta.total_episodes;ep++){
+        html+= cnt[ep]? '<span style="border:1px solid #d8d2c2;border-radius:6px;padding:3px 8px;font-size:.8em">E'+String(ep).padStart(2,'0')+' <span style="color:#177245">'+cnt[ep]+' 源</span></span>'
+          : '<span style="border:1px dashed #c9c2ae;border-radius:6px;padding:3px 8px;font-size:.8em;color:#a33">E'+String(ep).padStart(2,'0')+' 缺</span>';
+      }
+      html+='</div>';
+    }
     html+='<div id="poolentrylist">'+poolEntries.map((e,j)=>
       '<div data-kw="'+esc(e.name+' '+(e.quality||''))+'"><label><input type="checkbox" class="poolchk" data-i="'+j+'" style="width:auto"> '
       +esc(e.name)+'</label> <span class=mut>'+poolFmtSize(e.size)+'</span></div>'
