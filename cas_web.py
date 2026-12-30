@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.47"
+VERSION = "2.45.48"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -2715,6 +2715,16 @@ def strm_temp_cleanup():
     return len(names)
 
 
+def strm_temp_stat():
+    s = load_settings()
+    temp = (s.get("strm_temp_dir") or "").rstrip("/")
+    if not temp:
+        return {"count": 0, "bytes": 0}
+    files = [e for e in ol_list(temp) if not e.get("is_dir")]
+    return {"count": len(files),
+            "bytes": sum(int(e.get("size") or 0) for e in files)}
+
+
 def strm_temp_clear_all():
     """清空中转全部文件,返回删除数量。"""
     s = load_settings()
@@ -3396,6 +3406,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.ok(strm_audit_once())
             if path == "/api/pool/strm/cleanup":
                 return self.ok({"removed": strm_temp_cleanup()})
+            if path == "/api/pool/strm/tempstat":
+                return self.ok(strm_temp_stat())
             if path == "/api/pool/strm/clear":
                 return self.ok({"removed": strm_temp_clear_all()})
             if path == "/api/pool/strm/check":
@@ -4093,7 +4105,7 @@ button{min-height:42px}.sheet{max-width:640px}}
 <div class="row"><button class="small grey" onclick="strmCheckNow()">检查更新</button>
 <button class="small grey" onclick="strmAuditNow()">比对补漏 CAS</button>
 <button class="small grey" onclick="strmClearNow()">清空中转</button>
-<span id="strmcheckmsg" class="msg"></span></div></div></div>
+<span id="strmcheckmsg" class="msg"></span></div><div id="strmtempstat" class="mut"></div></div></div>
 
 <div id="tab-settings" style="display:none">
 <div class="card"><h2>☁️ 天翼云盘</h2>
@@ -5000,7 +5012,13 @@ async function followOpenDetail(i){
   poolItems=[{tmdb_id:x.tmdb_id,media_type:x.media_type,title:x.title,year:x.year,poster:x.poster}];
   switchTab('pool'); poolOpenDetail(0);
 }
+async function loadTempStat(){
+  const d=await api('/api/pool/strm/tempstat', {});
+  const el=$('strmtempstat'); if(!el||!d.ok) return;
+  el.textContent='中转目录:'+d.data.count+' 个文件 · 共 '+(d.data.bytes/1073741824).toFixed(2)+' GB';
+}
 async function loadStrmFollows(){
+  loadTempStat();
   const el=$('strmfollows'); if(!el) return;
   const d=await api('/api/pool/strm/follows');
   if(!d.ok){ el.innerHTML=''; return; }
