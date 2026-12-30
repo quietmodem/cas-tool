@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.41"
+VERSION = "2.45.42"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -4773,7 +4773,7 @@ function renderPoolGrid(){
     +(it.in_pool===false? ' · 未收录' : (it.media_type==='tv'?
       (it.gap>0? ' · <span style="color:#c0392b">缺 '+esc(it.gap)+' 集</span>'
         : (it.episode_count? ' · <span style="color:#1e8449">已齐</span>':''))
-      +(it.episode_count&&it.total_episodes? ' '+esc(it.episode_count)+'/'+esc(it.total_episodes):'')
+
       : ''))
     +(it.rating? ' · ★'+esc(it.rating):'')+'</div></div>'
   ).join('') || '<div class=mut>暂无内容</div>';
@@ -4828,6 +4828,11 @@ async function poolOpenDetail(i, season){
   const meta=d.data.meta||it;
   poolDetailTitle=meta.title||it.title||'';
   let html='<div class="card" style="margin-top:10px"><h2>'+esc(meta.title||it.title)+'</h2>';
+  html+='<div class=mut>'+esc(meta.year||it.year||'')+' · '+(meta.media_type==='tv'?'剧集':'电影')
+    +(meta.total_episodes? ' · 共 '+meta.total_episodes+' 集':'')
+    +(meta.episode_count? ' · '+meta.episode_count+' 集有源':'')
+    +(meta.gap>0? ' · <span style="color:#c0392b">缺 '+meta.gap+' 集</span>':(meta.media_type==='tv'&&meta.episode_count?' · <span style="color:#1e8449">已齐</span>':''))
+    +'</div>';
   if(meta.overview) html+='<div class=mut>'+esc(meta.overview)+'</div>';
   const seasons=d.data.seasons||[];
   if(seasons.length>1){
