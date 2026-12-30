@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.45"
+VERSION = "2.45.46"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1863,7 +1863,7 @@ def pool_series(tmdb_id, media_type, season=None):
                     "quality": variant,
                     "season": cur_season,
                     "episode": ep_no,
-                    "air_date": ep.get("air_date") or ep.get("date"),
+                    "air_date": ep.get("air_date") or ep.get("date") or ep.get("aired") or ep.get("first_air_date"),
                 })
     else:
         meta = _pool_norm_item(base, inner) if isinstance(inner, dict) else None
@@ -1878,7 +1878,9 @@ def pool_series(tmdb_id, media_type, season=None):
         uniq.append(e)
     uniq.sort(key=lambda e: (e["season"] or 0, e["episode"] or 0, e["name"]))
     cur = inner.get("season") if isinstance(inner, dict) else None
-    return {"meta": meta, "entries": uniq, "seasons": seasons, "season": cur}
+    stats = inner.get("season_stats") if isinstance(inner, dict) else None
+    return {"meta": meta, "entries": uniq, "seasons": seasons, "season": cur,
+            "season_stats": stats}
 
 
 def _pool_cas_item(raw, fallback_name=""):
@@ -4854,10 +4856,12 @@ async function poolOpenDetail(i, season){
     html+='<div class="row" style="margin:6px 0"><input id="poolfilter" class="grow" placeholder="输入关键字筛选,多个关键字用空格分隔,如:S01E16 2160p" oninput="applyPoolFilter()">'
       +'<button class="small grey" onclick="poolClearFilter()">清除</button>'
       +'<span class=mut id="poolcount"></span></div>';
-    if(meta.media_type==='tv'&&meta.total_episodes){
+    const _st=(d.data.season_stats||[]).find(s=>s.season===d.data.season);
+    const _seasonTotal=_st? _st.episodes : Math.max(0,...poolEntries.map(e=>e.episode||0));
+    if(meta.media_type==='tv'&&_seasonTotal){
       const cnt={},dt={}; poolEntries.forEach(e=>{if(e.episode){cnt[e.episode]=(cnt[e.episode]||0)+1; if(e.air_date)dt[e.episode]=e.air_date;}});
       html+='<div style="display:flex;flex-wrap:wrap;gap:6px;margin:8px 0">';
-      for(let ep=1;ep<=meta.total_episodes;ep++){
+      for(let ep=1;ep<=_seasonTotal;ep++){
         html+= cnt[ep]? '<span style="border:1px solid #d8d2c2;border-radius:6px;padding:3px 8px;font-size:.8em">E'+String(ep).padStart(2,'0')+' <span style="color:#177245">'+cnt[ep]+' 源</span>'+(dt[ep]?'<br><span class=mut>'+esc(String(dt[ep]).slice(0,10))+'</span>':'')+'</span>'
           : '<span style="border:1px dashed #c9c2ae;border-radius:6px;padding:3px 8px;font-size:.8em;color:#a33">E'+String(ep).padStart(2,'0')+' 缺</span>';
       }
