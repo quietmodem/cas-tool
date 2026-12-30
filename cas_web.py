@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.43"
+VERSION = "2.45.44"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -4863,7 +4863,7 @@ async function poolOpenDetail(i, season){
       html+='</div>';
     }
     html+='<div id="poolentrylist">'+poolEntries.map((e,j)=>
-      '<div data-kw="'+esc(e.name+' '+(e.quality||''))+'"><label><input type="checkbox" class="poolchk" data-i="'+j+'" style="width:auto"> '
+      '<div data-kw="'+esc(e.name+' '+(e.quality||''))+'"><label><input type="checkbox" class="poolchk" onchange="poolSelHint()" data-i="'+j+'" style="width:auto"> '
       +esc(e.name)+'</label> <span class=mut>'+poolFmtSize(e.size)+'</span></div>'
     ).join('')+'</div>';
     html+='<div class="row"><button class="green" onclick="poolIssueSelected()">取用 CAS</button>'
@@ -4871,6 +4871,7 @@ async function poolOpenDetail(i, season){
       +'<button onclick="openPoolRestore()">还原到网盘</button>'
       +'<button onclick="poolGenStrm()">生成 STRM</button>'
       +'<button id="poolfollowbtn" onclick="poolToggleFollow()">追剧</button></div>'
+      +'<div id="poolselhint" class=mut>未勾选:生成全部 STRM;勾选后只处理已选源</div>'
       +'<div id="poolissuemsg" class="msg"></div>';
   }
   html+='</div>';
@@ -4882,11 +4883,18 @@ function poolClearFilter(){ $('poolfilter').value=''; applyPoolFilter(); }
 function applyPoolFilter(){
   applyListFilter($('poolentrylist'), $('poolfilter'), $('poolcount'));
 }
+function poolSelHint(){
+  const n=poolSelected().ids.length;
+  const el=$('poolselhint'); if(!el) return;
+  el.textContent=n? '已选 '+n+' 个源:取用/另存/还原/生成 STRM 只处理已选'
+    : '未勾选:生成全部 STRM;勾选后只处理已选源';
+}
 function poolCheckAll(v){
   document.querySelectorAll('.poolchk').forEach(c=>{
     if(v && !rowVisible(c)) return;
     c.checked=v;
   });
+  poolSelHint();
 }
 function poolSelected(){
   const ids=[], names={};
@@ -5042,7 +5050,7 @@ async function poolGenStrm(){
   const sel=poolSelected();
   const d=await api('/api/pool/strm', {tmdb_id:it.tmdb_id, media_type:it.media_type||'',
     title:poolDetailTitle||it.title||'', year:it.year||'',
-    entry_ids:sel.length? sel.map(e=>e.entry_id):undefined});
+    entry_ids:sel.ids.length? sel.ids:undefined});
   if(d.ok) $('poolissuemsg').innerHTML='<span class=good>已生成 '+d.data.count+' 个 STRM 到 '+esc(d.data.dir)+'</span>';
   else $('poolissuemsg').innerHTML='<span class=err>生成 STRM 失败:'+esc(d.msg)+'</span>';
 }
