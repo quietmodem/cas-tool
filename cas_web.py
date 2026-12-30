@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.44"
+VERSION = "2.45.45"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1863,6 +1863,7 @@ def pool_series(tmdb_id, media_type, season=None):
                     "quality": variant,
                     "season": cur_season,
                     "episode": ep_no,
+                    "air_date": ep.get("air_date") or ep.get("date"),
                 })
     else:
         meta = _pool_norm_item(base, inner) if isinstance(inner, dict) else None
@@ -4854,10 +4855,10 @@ async function poolOpenDetail(i, season){
       +'<button class="small grey" onclick="poolClearFilter()">清除</button>'
       +'<span class=mut id="poolcount"></span></div>';
     if(meta.media_type==='tv'&&meta.total_episodes){
-      const cnt={}; poolEntries.forEach(e=>{if(e.episode)cnt[e.episode]=(cnt[e.episode]||0)+1;});
+      const cnt={},dt={}; poolEntries.forEach(e=>{if(e.episode){cnt[e.episode]=(cnt[e.episode]||0)+1; if(e.air_date)dt[e.episode]=e.air_date;}});
       html+='<div style="display:flex;flex-wrap:wrap;gap:6px;margin:8px 0">';
       for(let ep=1;ep<=meta.total_episodes;ep++){
-        html+= cnt[ep]? '<span style="border:1px solid #d8d2c2;border-radius:6px;padding:3px 8px;font-size:.8em">E'+String(ep).padStart(2,'0')+' <span style="color:#177245">'+cnt[ep]+' 源</span></span>'
+        html+= cnt[ep]? '<span style="border:1px solid #d8d2c2;border-radius:6px;padding:3px 8px;font-size:.8em">E'+String(ep).padStart(2,'0')+' <span style="color:#177245">'+cnt[ep]+' 源</span>'+(dt[ep]?'<br><span class=mut>'+esc(String(dt[ep]).slice(0,10))+'</span>':'')+'</span>'
           : '<span style="border:1px dashed #c9c2ae;border-radius:6px;padding:3px 8px;font-size:.8em;color:#a33">E'+String(ep).padStart(2,'0')+' 缺</span>';
       }
       html+='</div>';
