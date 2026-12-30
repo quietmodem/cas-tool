@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.38"
+VERSION = "2.45.39"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -3907,6 +3907,10 @@ button.grey{font-weight:500}
 .tabbtn{white-space:nowrap;padding:11px 10px}
 #followgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:10px;align-items:start;align-content:start}
 #poolgrid{display:flex!important;flex-wrap:wrap;gap:10px}
+#poolgrid>div,#followgrid>div{transition:transform .25s ease}
+#poolgrid>div:hover,#followgrid>div:hover{transform:scale(1.05)}
+#poolgrid img,#followgrid img{transition:box-shadow .25s ease}
+#poolgrid>div:hover img,#followgrid>div:hover img{box-shadow:0 10px 28px rgba(0,0,0,.35)}
 #poolgrid>div{width:104px!important}
 #poolgrid img{width:104px!important;height:156px!important}
 @media (min-width:768px){.wrap{max-width:980px;padding:24px 24px 64px}
@@ -4740,10 +4744,14 @@ function poolBadge(it){
   const v=String(it.max_variant||'').toLowerCase();
   const rs=(it.resolutions||[]).join(' ').toLowerCase();
   const s=v+' '+rs;
-  if(s.includes('2160')||s.includes('4k')) return '4K';
-  if(s.includes('1080')) return '1080P';
-  if(s.includes('720')) return '720P';
-  return '';
+  let b='';
+  if(s.includes('2160')||s.includes('4k')) b='4K';
+  else if(s.includes('1080')) b='1080P';
+  else if(s.includes('720')) b='720P';
+  if(/dv|dovi|dolby/.test(s)) b+=' DV';
+  else if(s.includes('hdr10')) b+=' HDR10';
+  else if(s.includes('hdr')) b+=' HDR';
+  return b.trim();
 }
 function renderPoolGrid(){
   $('poolgrid').innerHTML = poolItems.map((it,i)=>
