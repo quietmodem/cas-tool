@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.46"
+VERSION = "2.45.47"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1844,7 +1844,11 @@ def pool_series(tmdb_id, media_type, season=None):
         seasons = [s for s in (inner.get("seasons") or [])
                    if isinstance(s, (int, float))]
         cur_season = inner.get("season")
+        ep_states = {}
         for ep in inner["episodes"]:
+            if isinstance(ep, dict) and ep.get("episode") is not None:
+                ep_states[str(ep["episode"])] = {"state": ep.get("state"),
+                                                 "dead": ep.get("dead_count") or 0}
             if not isinstance(ep, dict):
                 continue
             ep_no = ep.get("episode")
@@ -1880,7 +1884,7 @@ def pool_series(tmdb_id, media_type, season=None):
     cur = inner.get("season") if isinstance(inner, dict) else None
     stats = inner.get("season_stats") if isinstance(inner, dict) else None
     return {"meta": meta, "entries": uniq, "seasons": seasons, "season": cur,
-            "season_stats": stats}
+            "season_stats": stats, "ep_states": ep_states if "ep_states" in dir() else {}}
 
 
 def _pool_cas_item(raw, fallback_name=""):
@@ -4863,7 +4867,7 @@ async function poolOpenDetail(i, season){
       html+='<div style="display:flex;flex-wrap:wrap;gap:6px;margin:8px 0">';
       for(let ep=1;ep<=_seasonTotal;ep++){
         html+= cnt[ep]? '<span style="border:1px solid #d8d2c2;border-radius:6px;padding:3px 8px;font-size:.8em">E'+String(ep).padStart(2,'0')+' <span style="color:#177245">'+cnt[ep]+' 源</span>'+(dt[ep]?'<br><span class=mut>'+esc(String(dt[ep]).slice(0,10))+'</span>':'')+'</span>'
-          : '<span style="border:1px dashed #c9c2ae;border-radius:6px;padding:3px 8px;font-size:.8em;color:#a33">E'+String(ep).padStart(2,'0')+' 缺</span>';
+          : '<span style="border:1px dashed #c9c2ae;border-radius:6px;padding:3px 8px;font-size:.8em;color:#a33">E'+String(ep).padStart(2,'0')+' '+(((d.data.ep_states||{})[ep]||{}).dead>0?'已失效':'无源')+'</span>';
       }
       html+='</div>';
     }
