@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.50"
+VERSION = "2.45.51"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -4716,6 +4716,7 @@ async function poolLoadCategories(){
   const now=new Date().getFullYear();
   for(let i=0;i<8;i++) y.innerHTML+='<option value="'+(now-i)+'">'+(now-i)+'</option>';
 })();
+function fmtSize(n){n=Number(n)||0;const u=['B','KB','MB','GB','TB'];let i=0;while(n>=1024&&i<4){n/=1024;i++;}return n.toFixed(2)+' '+u[i];}
 function poolFmtSize(n){
   n=Number(n); if(!n) return '';
   const u=['B','KB','MB','GB','TB']; let i=0;
