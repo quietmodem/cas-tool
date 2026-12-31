@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.49"
+VERSION = "2.45.50"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -4836,7 +4836,7 @@ async function poolOpenDetail(i, season){
     if(await askConfirm('该条目尚未收录。加入蹲守?收录后自动生成 STRM 并推送通知。')){
       const d=await api('/api/pool/strm/follow', {action:'add', pending:true,
         tmdb_id:it.tmdb_id, media_type:it.media_type||'',
-        title:it.title||'', year:it.year||''});
+        title:it.title||'', year:it.year||'', poster:it.poster||''});
       alert(d.ok? '已加入蹲守,收录后自动生成 STRM' : '加入失败:'+d.msg);
       loadStrmFollows();
     }
