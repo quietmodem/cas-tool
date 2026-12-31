@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.52"
+VERSION = "2.45.53"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -4365,7 +4365,7 @@ function renderBatch(){
     +(mixed? ' <span class=mut id="mixNote">含天翼版与移动版 CAS,须分开还原</span>' : '')+'</div>' : '';
   const filterRow = batchItems.length? '<div class="row" style="margin:6px 0"><input id="batchfilter" class="grow" placeholder="输入关键字筛选,多个关键字用空格分隔,如:仙逆 S01E16" value="'+esc(batchKw)+'" oninput="batchKw=this.value;applyBatchFilter()"><button class="small grey" onclick="batchKw=\'\';renderBatch()">清除</button><span class="mut" id="batchcount"></span></div>' : '';
   $('inspect').innerHTML = head + filterRow + batchItems.map((it,i)=>
-    it.info? '<div data-kw="'+esc(it.info.name+' '+(it.src||''))+'"><label><input type="checkbox" class="itchk" data-i="'+i+'" style="width:auto"'+(it.checked? ' checked':'')+' onchange="syncBatchAll()"> 📄 '+esc(it.info.name)+'</label> <span class=mut>'+esc(it.info.kind)+' · '+esc(it.info.size)+' 字节</span> <span id="st'+i+'"></span>'+
+    it.info? '<div data-kw="'+esc(it.info.name+' '+(it.src||''))+'"><label><input type="checkbox" class="itchk" data-i="'+i+'" style="width:auto"'+(it.checked? ' checked':'')+' onchange="syncBatchAll()"> 📄 '+esc(it.info.name)+'</label> <span class=mut>'+esc(it.info.kind)+' · '+fmtSize(it.info.size)+i+'"></span>'+
       ' <button class="small grey" onclick="renameStart('+i+')">重命名</button>'+
       (it.origName && it.origName!==it.info.name? '<br><span class=kv>原名: '+esc(it.origName)+'</span>':'')+
       '<div id="rn'+i+'" style="display:none;margin:4px 0"><input id="rnin'+i+'" style="width:70%"> <button class="small green" onclick="renameSave('+i+')">保存</button> <button class="small grey" onclick="renderBatch()">取消</button></div>'+
@@ -4423,13 +4423,13 @@ async function scanCas(){
 }
 function scanStateInfo(it){
   if(it.origState==='existing') return {text:' ✓ 原文件已存在', cls:'good'};
-  if(it.origState==='name_conflict') return {text:' ⚠ 同名文件大小不一致(现有 '+esc(it.origSize)+' 字节)', cls:'err'};
+  if(it.origState==='name_conflict') return {text:' ⚠ 同名文件大小不一致(现有 '+fmtSize(it.origSize), cls:'err'};
   return {text:'', cls:'mut'};
 }
 function applyScanFilter(){ applyListFilter($('scanlist'), $('scanfilter'), $('scancount')); }
 function renderScan(){ setTimeout(refreshBtns, 0);
   $('scanlist').innerHTML = scanItems.map((it,i)=>
-    '<div data-kw="'+esc(it.info.name+' '+it.src)+'"><label><input type="checkbox" class="scanchk" data-i="'+i+'" style="width:auto" onchange="refreshBtns()"> 📄 '+esc(it.info.name)+'</label> <span class=mut>'+esc(it.info.kind)+' · '+esc(it.info.size)+' 字节</span> <span id="sst'+i+'" class="'+scanStateInfo(it).cls+'">'+scanStateInfo(it).text+'</span>'+
+    '<div data-kw="'+esc(it.info.name+' '+it.src)+'"><label><input type="checkbox" class="scanchk" data-i="'+i+'" style="width:auto" onchange="refreshBtns()"> 📄 '+esc(it.info.name)+'</label> <span class=mut>'+esc(it.info.kind)+' · '+fmtSize(it.info.size)+i+'" class="'+scanStateInfo(it).cls+'">'+scanStateInfo(it).text+'</span>'+
     '<br><span class=kv>来源: '+esc(it.src)+'</span></div>').join('');
   applyScanFilter();
 }
@@ -4612,7 +4612,7 @@ function applyInboxFilter(){ applyListFilter($('inboxlist'), $('inboxfilter'), $
 function renderInbox(){
   $('inboxbtns').style.display = inboxItems.length? 'block':'none';
   $('inboxlist').innerHTML = inboxItems.length? inboxItems.map((it,i)=>
-    '<div data-kw="'+esc(it.info.name+' '+(it.name||''))+'"><label><input type="checkbox" class="inboxchk" data-i="'+i+'" style="width:auto"> 📄 '+esc(it.info.name)+'</label> <span class=mut>'+esc(it.info.kind)+' · '+esc(it.info.size)+' 字节</span>'+
+    '<div data-kw="'+esc(it.info.name+' '+(it.name||''))+'"><label><input type="checkbox" class="inboxchk" data-i="'+i+'" style="width:auto"> 📄 '+esc(it.info.name)+'</label> <span class=mut>'+esc(it.info.kind)+' · '+fmtSize(it.info.size)+
     '<br><span class=kv>来源: Telegram · '+esc(it.time||'')+'</span> <button class="small green" onclick="pushOneInbox('+i+')">推送还原区</button>'+(((itemCloud(it)==='189'&&!cloudOn('189'))||(itemCloud(it)==='139'&&!cloudOn('139')))? '' : ' <button class="small" onclick="openInboxSave('+i+')">另存到网盘</button>')+'</div>').join('')
     : '<div class="mut" style="padding:8px 2px">收件箱为空。在 Telegram 里把 .cas 文件发给机器人即可存入(需先在设置里配置机器人)。</div>';
   applyInboxFilter();
@@ -5803,8 +5803,8 @@ function renderM139Entries(){
   $('m139entries').innerHTML = vis.length? vis.map(x=> x.e.is_dir
     ? '<div class="row dirrow" onclick="m139Down('+x.i+')"><span>📁</span><span class="grow">'+esc(x.e.name)+'</span></div>'
     : (x.e.name.toLowerCase().endsWith('.cas')
-      ? '<div class=row><span class=grow>📄 '+esc(x.e.name)+'<br><span class=mut>'+x.e.size+' 字节</span></span><span class=mut>CAS 文件</span></div>'
-      : '<div class=row><input type="checkbox" style="width:auto" onchange="genChk139Change(this,'+x.i+')"'+(genSel139.has(x.e.id)?' checked':'')+'><span class=grow>📄 '+esc(x.e.name)+'<br><span class=mut>'+x.e.size+' 字节</span></span><button class="small green" onclick="genCas139('+x.i+')">生成 CAS</button></div>')
+      ? '<div class=row><span class=grow>📄 '+esc(x.e.name)+'<br><span class=mut>'+fmtSize(x.e.size)+'
+      : '<div class=row><input type="checkbox" style="width:auto" onchange="genChk139Change(this,'+x.i+')"'+(genSel139.has(x.e.id)?' checked':'')+'><span class=grow>📄 '+esc(x.e.name)+'<br><span class=mut>'+fmtSize(x.e.size)+'+x.i+')">生成 CAS</button></div>')
   ).join('') : '<span class=mut>'+(q?'没有匹配的文件或文件夹':'当前目录为空')+'</span>';
   updateGenBatchBtn139();
 }
@@ -5898,8 +5898,8 @@ function renderGenEntries(){
   $('entries').innerHTML = vis.length? vis.map(e=>{
     const p = (curPath==='/'?'':curPath)+'/'+e.name;
     if(e.is_dir) return '<div class="row dirrow" onclick="enterDir(\''+esc(p)+'\')"><span>📁</span><span class="grow">'+esc(e.name)+'</span></div>';
-    if(e.name.toLowerCase().endsWith('.cas')) return '<div class=row><span class=grow>📄 '+esc(e.name)+'<br><span class=mut>'+e.size+' 字节</span></span><span class=mut>CAS 文件</span></div>';
-    return '<div class=row><input type="checkbox" style="width:auto" onchange="genChkChange(this,\''+esc(p)+'\')"'+(genSel.has(p)?' checked':'')+'><span class=grow>📄 '+esc(e.name)+'<br><span class=mut>'+e.size+' 字节</span></span><button class="small green" onclick="genCas(\''+esc(p)+'\','+e.size+')">生成 CAS</button></div>';
+    if(e.name.toLowerCase().endsWith('.cas')) return '<div class=row><span class=grow>📄 '+esc(e.name)+'<br><span class=mut>'+fmtSize(e.size)+';
+    return '<div class=row><input type="checkbox" style="width:auto" onchange="genChkChange(this,\''+esc(p)+'\')"'+(genSel.has(p)?' checked':'')+'><span class=grow>📄 '+esc(e.name)+'<br><span class=mut>'+fmtSize(e.size)+''+esc(p)+'\','+e.size+')">生成 CAS</button></div>';
   }).join('') : '<div class=mut>'+(q?'没有匹配的文件或文件夹':'当前目录为空')+'</div>';
   updateGenBatchBtn();
 }
