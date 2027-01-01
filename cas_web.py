@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.77"
+VERSION = "2.45.78"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -2547,6 +2547,19 @@ def _strm_follows_save(items):
     os.replace(tmp, _strm_follows_path())
 
 
+def _play_history_path():
+    return os.path.join(DATA_DIR, "play_history.json")
+def play_history_load():
+    try:
+        with open(_play_history_path(), encoding="utf-8") as f:
+            d=json.load(f); return d if isinstance(d,list) else []
+    except Exception:
+        return []
+def _play_history_save(items):
+    tmp=_play_history_path()+".tmp"
+    with open(tmp,"w",encoding="utf-8") as f: json.dump(items,f,ensure_ascii=False)
+    os.replace(tmp,_play_history_path())
+
 def pool_strm_follow(body, host):
     """追剧开关:加入时立即生成 STRM 并记录集数;取消时仅移除记录。"""
     tmdb_id = str(body.get("tmdb_id") or "")
@@ -3346,6 +3359,8 @@ class Handler(BaseHTTPRequestHandler):
                                if q.get("title") == x.get("title"))
                     x["cas_done"] = max(0, int(x.get("count") or 0) - left)
                 return self.ok(items)
+            if path == "/api/play/history":
+                return self.ok(play_history_load())
             if path == "/api/pool/diag":
                 return self.ok(dict(_POOL_DIAG, play_log=_STRM_LOG[-20:]))
             if path == "/api/list":
@@ -3424,6 +3439,13 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/pool/strm/follow":
                 return self.ok(pool_strm_follow(
                     body, self.headers.get("Host") or "127.0.0.1:8099"))
+            if path == "/api/play/history/delete":
+                with _STRM_FOLLOW_LOCK:
+                    _h=play_history_load()
+                    if body.get("clear"): _h=[]
+                    else: _h=[x for x in _h if x.get("name")!=body.get("name")]
+                    _play_history_save(_h)
+                return self.ok(_h)
             if path == "/api/pool/strm/audit":
                 return self.ok(strm_audit_once())
             if path == "/api/pool/strm/cleanup":
@@ -3446,6 +3468,9 @@ class Handler(BaseHTTPRequestHandler):
                                 _x["last_play"] = _pname
                                 _x["last_play_at"] = int(time.time())
                         _strm_follows_save(_items)
+                        _h=[x for x in play_history_load() if x.get("name")!=_pname]
+                        _h.insert(0,{"name":_pname,"at":int(time.time())})
+                        _play_history_save(_h[:100])
                 except Exception:
                     pass
                 with _STRM_CACHE_LOCK:
@@ -4177,7 +4202,7 @@ button{min-height:42px}.sheet{max-width:640px}}
 
 <div id="tab-follows" style="display:none"><div class="card"><h2>追剧列表</h2>
 <div class="mut">按设置里的 cron 自动检查新集并更新 STRM。</div>
-<div id="strmfollows"></div>
+<div id="strmfollows"></div><h3>播放记录</h3><div id="playhistory"></div>
 <div class="row"><button class="small grey" onclick="strmCheckNow()">检查更新</button>
 <button class="small grey" onclick="strmAuditNow()">比对补漏 CAS</button>
 <button class="small grey" onclick="strmClearNow()">清空中转</button>
@@ -5181,8 +5206,16 @@ async function loadTempStat(){
   const el=$('strmtempstat'); if(!el||!d.ok) return;
   el.textContent='中转目录:'+d.data.count+' 个文件 · 共 '+(d.data.bytes/1073741824).toFixed(2)+' GB';
 }
+async function loadPlayHistory(){
+  const el=$('playhistory'); if(!el) return;
+  const d=await api('/api/play/history'); if(!d.ok) return;
+  const items=d.data||[];
+  el.innerHTML=items.length? items.map(x=>'<div class="row"><span>'+esc(x.name)+'</span> <span class=mut>'+new Date(x.at*1000).toLocaleString()+'</span> <button class="small grey" onclick="delPlayHistory(\''+esc(x.name)+'\')">删除</button></div>').join('')+'<div class="row"><button class="small grey" onclick="clearPlayHistory()">清空记录</button></div>' : '<div class=mut>暂无播放记录</div>';
+}
+async function delPlayHistory(name){ await api('/api/play/history/delete',{name:name}); loadPlayHistory(); }
+async function clearPlayHistory(){ await api('/api/play/history/delete',{clear:true}); loadPlayHistory(); }
 async function loadStrmFollows(){
-  loadTempStat();
+  loadTempStat(); loadPlayHistory();
   const el=$('strmfollows'); if(!el) return;
   const d=await api('/api/pool/strm/follows');
   if(!d.ok){ el.innerHTML=''; return; }
