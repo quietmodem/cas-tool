@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.65"
+VERSION = "2.45.66"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -4942,8 +4942,9 @@ async function poolOpenDetail(i, season){
     html+='<div id="poolentrylist">'+(_keys.length>1&&_keys.some(k=>k>0)
       ? _keys.map(k=>'<details'+(k===_keys.find(x=>x>0)?' open':'')+'><summary style="cursor:pointer;padding:4px 0">'
           +(k>0? 'E'+String(k).padStart(2,'0')+' · '+_eps[k].length+' 源':'其他 · '+_eps[k].length+' 源')
-          +' <button class="small grey" onclick="event.preventDefault();this.closest(\'details\').open=true;poolEpSel('+k+',true)">全选本集</button>'
-          +' <button class="small grey" onclick="event.preventDefault();poolEpSel('+k+',false)">取消</button>'
+          +' <button class="small grey" onclick="event.preventDefault();this.closest(\'details\').open=true;poolEpSel('+k+',true)">选本集</button>'
+          +' <button class="small grey" onclick="event.preventDefault();poolEpSel('+k+',false)">不选</button>'
+          +' <button class="small grey" onclick="event.preventDefault();this.closest(\'details\').open=true;poolEpPlay('+k+')">播放</button>'
           +'</summary>'+_eps[k].map(j=>_row(poolEntries[j],j)).join('')+'</details>').join('')
       : poolEntries.map(_row).join(''))+(_missing.length? '<div class=mut style="color:#a33;padding:4px 0">'+_missing.join(' · ')+'</div>':'')+'</div>';
     html+='<div class="row"><button class="green" onclick="poolIssueSelected()">取用 CAS</button>'
@@ -5017,6 +5018,12 @@ function poolEpSel(ep,v){
     if(c) c.checked=v;
   }});
   poolSelHint();
+}
+function poolEpPlay(ep){
+  poolEntries.forEach((e,j)=>{ if((e.episode||0)===ep){
+    const box=$('poolplay'+j);
+    if(box && !box.innerHTML) box.innerHTML=' <span class=mut>点该源的播放按钮获取直链</span>';
+  }});
 }
 function poolClearFilter(){ $('poolfilter').value=''; applyPoolFilter(); }
 function applyPoolFilter(){
