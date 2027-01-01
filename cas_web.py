@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.69"
+VERSION = "2.45.70"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -4924,7 +4924,7 @@ async function poolOpenDetail(i, season){
     html+='<div class="row"><button class="small grey" onclick="poolCheckAll(true)">全选</button>'
       +'<button class="small grey" onclick="poolCheckAll(false)">全不选</button>'
       +'<span class=mut>共 '+poolEntries.length+' 个源</span></div>';
-    html+='<div class="row" style="margin:6px 0"><input id="poolfilter" class="grow" placeholder="输入关键字筛选,多个关键字用空格分隔,如:S01E16 2160p" oninput="applyPoolFilter()">'
+    html+='<div class="row" style="margin:6px 0"><input id="pooldetailfilter" class="grow" placeholder="输入关键字筛选,多个关键字用空格分隔,如:S01E16 2160p" oninput="applyPoolFilter()">'
       +'<button class="small grey" onclick="poolClearFilter()">清除</button>'
       +'<span class=mut id="poolcount"></span></div>';
     const _st=(d.data.season_stats||[]).find(s=>s.season===d.data.season);
@@ -5026,15 +5026,15 @@ function poolEpPlay(ep){
   cands.sort((a,b)=>score(b.e)-score(a.e));
   poolPlayMenu(cands[0].j);
 }
-function poolClearFilter(){ $('poolfilter').value=''; applyPoolFilter(); }
+function poolClearFilter(){ $('pooldetailfilter').value=''; applyPoolFilter(); }
 function applyPoolFilter(){
-  const kw0=$('poolfilter').value; let vis=0,tot=0;
+  const kw0=$('pooldetailfilter').value; let vis=0,tot=0;
   document.querySelectorAll('#poolentrylist [data-kw]').forEach(r=>{
     tot++; const show=kwMatch(r.dataset.kw,kw0);
     r.style.display=show? '':'none'; if(show)vis++;
   });
   $('poolcount').textContent=String(kw0||'').trim()? ('显示 '+vis+' / 共 '+tot+' 份') : '';
-  const kw=String($('poolfilter').value||'').trim();
+  const kw=String($('pooldetailfilter').value||'').trim();
   document.querySelectorAll('#poolentrylist details').forEach(d=>{
     const rows=Array.from(d.querySelectorAll('[data-kw]'));
     const vis=rows.some(r=>r.style.display!=='none');
