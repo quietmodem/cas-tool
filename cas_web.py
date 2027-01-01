@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.67"
+VERSION = "2.45.68"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -5029,6 +5029,13 @@ function poolEpPlay(ep){
 function poolClearFilter(){ $('poolfilter').value=''; applyPoolFilter(); }
 function applyPoolFilter(){
   applyListFilter($('poolentrylist'), $('poolfilter'), $('poolcount'));
+  const kw=String($('poolfilter').value||'').trim();
+  document.querySelectorAll('#poolentrylist details').forEach(d=>{
+    const rows=Array.from(d.querySelectorAll('[data-kw]'));
+    const vis=rows.some(r=>r.style.display!=='none');
+    d.style.display=(!kw||vis)? '':'none';
+    if(kw&&vis) d.open=true;
+  });
 }
 function poolSelHint(){
   const n=poolSelected().ids.length;
