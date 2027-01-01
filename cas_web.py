@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.54"
+VERSION = "2.45.55"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -3414,8 +3414,19 @@ class Handler(BaseHTTPRequestHandler):
                     store_settings(s)
                 base = (s.get("strm_base_url") or "").rstrip("/") or (
                     "http://" + (self.headers.get("Host") or "127.0.0.1:8099"))
+                eid = str(body.get("entry_id") or "")
+                if body.get("b64"):
+                    import hashlib as _hl2
+                    eid = "local-" + _hl2.sha1(
+                        str(body["b64"]).encode()).hexdigest()[:16]
+                    with _STRM_CACHE_LOCK:
+                        _c = _strm_cache_load()
+                        _c[eid] = {"cas_b64": str(body["b64"]),
+                                   "name": str(body.get("name") or "play"),
+                                   "ts": int(time.time())}
+                        _strm_cache_save(_c)
                 url = "%s/play/%s?t=%s&name=%s&p=" % (
-                    base, urllib.parse.quote(str(body.get("entry_id") or "")),
+                    base, urllib.parse.quote(eid),
                     urllib.parse.quote(s["strm_token"]),
                     urllib.parse.quote(str(body.get("name") or "play")))
                 return self.ok({"url": url})
@@ -4443,7 +4454,8 @@ function applyScanFilter(){ applyListFilter($('scanlist'), $('scanfilter'), $('s
 function renderScan(){ setTimeout(refreshBtns, 0);
   $('scanlist').innerHTML = scanItems.map((it,i)=>
     '<div data-kw="'+esc(it.info.name+' '+it.src)+'"><label><input type="checkbox" class="scanchk" data-i="'+i+'" style="width:auto" onchange="refreshBtns()"> 📄 '+esc(it.info.name)+'</label> <span class=mut>'+esc(it.info.kind)+' · '+fmtSize(it.info.size)+i+'" class="'+scanStateInfo(it).cls+'">'+scanStateInfo(it).text+'</span>'+
-    '<br><span class=kv>来源: '+esc(it.src)+'</span></div>').join('');
+    ' <button class="small grey" onclick="scanPlayMenu('+i+')">播放</button><span id="scanplay'+i+'"></span>'
+    +'<br><span class=kv>来源: '+esc(it.src)+'</span></div>').join('');
   applyScanFilter();
 }
 function scanCheckAll(v){ document.querySelectorAll('.scanchk').forEach(c=>{ if(v && !rowVisible(c)) return; const it=scanItems[Number(c.dataset.i)]; c.checked = v && it && it.origState==='missing'; }); refreshBtns(); }
@@ -4928,6 +4940,22 @@ async function poolPlayMenu(j){
 }
 function poolPlayInBrowser(u){
   $('poolplayer').innerHTML='<video controls autoplay style="width:100%;max-height:60vh;background:#000" src="'+u+'"></video>'
+    +'<div class=mut>MKV/HEVC 在浏览器可能播不了或无声音,可改用外部播放器</div>';
+}
+async function scanPlayMenu(i){
+  const it=scanItems[i]; const box=$('scanplay'+i);
+  box.innerHTML=' <span class=mut>获取直链中…</span>';
+  const d=await api('/api/pool/playurl',{b64:it.b64,name:it.info.name});
+  if(!d.ok){ box.innerHTML=' <span class=err>'+esc(d.msg)+'</span>'; return; }
+  const u=d.data.url;
+  box.innerHTML=' <button class="small green" onclick="scanPlayInBrowser('+i+',\''+u+'\')">浏览器播放</button>'
+    +' <button class="small" onclick="window.open(\''+u+'\',\'_blank\')">外部播放器</button>'
+    +' <button class="small grey" onclick="navigator.clipboard.writeText(\''+u+'\');this.textContent=\'已复制\'">复制直链</button>'
+    +' <a href="'+u+'" download><button class="small grey">下载源文件</button></a>'
+    +'<div id="scanplayer'+i+'"></div>';
+}
+function scanPlayInBrowser(i,u){
+  $('scanplayer'+i).innerHTML='<video controls autoplay style="width:100%;max-height:60vh;background:#000" src="'+u+'"></video>'
     +'<div class=mut>MKV/HEVC 在浏览器可能播不了或无声音,可改用外部播放器</div>';
 }
 function poolClearFilter(){ $('poolfilter').value=''; applyPoolFilter(); }
