@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.75"
+VERSION = "2.45.76"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -4980,7 +4980,7 @@ async function poolPlayMenu(j){
   if(!d.ok){ box.innerHTML=' <span class=err>'+esc(d.msg)+'</span>'; return; }
   const u=d.data.url;
   box.innerHTML=' <button class="small green" onclick="poolPlayInBrowser(\''+u+'\')">浏览器</button>'
-    +((/iPhone|iPad|iPod/i.test(navigator.userAgent)||(/Macintosh/i.test(navigator.userAgent)&&navigator.maxTouchPoints>1))? ' <a href="infuse://x-callback-url/play?url='+encodeURIComponent(u)+'"><button class="small">Infuse</button></a>' : '')
+    +((/iPhone|iPad|iPod|Macintosh/i.test(navigator.userAgent))? ' <a href="infuse://x-callback-url/play?url='+encodeURIComponent(u)+'"><button class="small">Infuse</button></a>' : '')
     +' <a href="'+(/Android/i.test(navigator.userAgent)? 'intent://'+u.replace(/^https?:\/\//,'')+'#Intent;scheme=http;package=org.videolan.vlc;type=video/*;end' : 'vlc://'+u.replace(/^https?:\/\//,''))+'"><button class="small">VLC</button></a>'
     +(/Android/i.test(navigator.userAgent)? ' <a href="intent://'+u.replace(/^https?:\/\//,'')+'#Intent;scheme=http;package=com.mxtech.videoplayer.ad;type=video/*;end"><button class="small">MX Player</button></a>' : '')
     +(/Windows/i.test(navigator.userAgent)? ' <a href="potplayer://'+u+'"><button class="small">PotPlayer</button></a>' : '')
@@ -5000,7 +5000,7 @@ async function scanPlayMenu(i){
   if(!d.ok){ box.innerHTML=' <span class=err>'+esc(d.msg)+'</span>'; return; }
   const u=d.data.url;
   box.innerHTML=' <button class="small green" onclick="scanPlayInBrowser('+i+',\''+u+'\')">浏览器</button>'
-    +((/iPhone|iPad|iPod/i.test(navigator.userAgent)||(/Macintosh/i.test(navigator.userAgent)&&navigator.maxTouchPoints>1))? ' <a href="infuse://x-callback-url/play?url='+encodeURIComponent(u)+'"><button class="small">Infuse</button></a>' : '')
+    +((/iPhone|iPad|iPod|Macintosh/i.test(navigator.userAgent))? ' <a href="infuse://x-callback-url/play?url='+encodeURIComponent(u)+'"><button class="small">Infuse</button></a>' : '')
     +' <a href="'+(/Android/i.test(navigator.userAgent)? 'intent://'+u.replace(/^https?:\/\//,'')+'#Intent;scheme=http;package=org.videolan.vlc;type=video/*;end' : 'vlc://'+u.replace(/^https?:\/\//,''))+'"><button class="small">VLC</button></a>'
     +(/Android/i.test(navigator.userAgent)? ' <a href="intent://'+u.replace(/^https?:\/\//,'')+'#Intent;scheme=http;package=com.mxtech.videoplayer.ad;type=video/*;end"><button class="small">MX Player</button></a>' : '')
     +(/Windows/i.test(navigator.userAgent)? ' <a href="potplayer://'+u+'"><button class="small">PotPlayer</button></a>' : '')
