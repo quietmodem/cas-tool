@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.81"
+VERSION = "2.45.82"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -3469,7 +3469,7 @@ class Handler(BaseHTTPRequestHandler):
                                 _x["last_play_at"] = int(time.time())
                         _strm_follows_save(_items)
                         _h=[x for x in play_history_load() if x.get("name")!=_pname]
-                        _h.insert(0,{"name":_pname,"at":int(time.time()),"entry_id":eid})
+                        _h.insert(0,{"name":_pname,"at":int(time.time()),"entry_id":eid,"tmdb_id":str(body.get("tmdb_id") or ""),"media_type":str(body.get("media_type") or "")})
                         _play_history_save(_h[:100])
                 except Exception:
                     pass
@@ -4931,7 +4931,7 @@ async function poolSearch(){
   $('poolmsg').innerHTML='<span class=mut>搜索「'+esc(q)+'」共 '+poolItems.length+' 条结果</span>';
   renderPoolGrid();
 }
-let poolDetailIdx=-1, poolDetailTitle='';
+let poolDetailIdx=-1, poolDetailTitle='', poolDetailTmdb='', poolDetailType='';
 async function poolOpenDetail(i, season){
   const it=poolItems[i]; if(!it) return;
   poolDetailIdx=i;
@@ -4952,7 +4952,7 @@ async function poolOpenDetail(i, season){
   if(!d.ok){ $('pooldetail').innerHTML='<span class=err>'+esc(d.msg)+'</span>'; return; }
   poolEntries=d.data.entries||[];
   const meta=d.data.meta||it;
-  poolDetailTitle=meta.title||it.title||'';
+  poolDetailTitle=meta.title||it.title||''; poolDetailTmdb=it.tmdb_id||''; poolDetailType=it.media_type||'';
   let html='<div class="card" style="margin-top:10px"><h2>'+esc(meta.title||it.title)+'</h2>';
   html+='<div class=mut>'+esc(meta.year||it.year||'')+' · '+(meta.media_type==='tv'?'剧集':'电影')
     +(meta.total_episodes? ' · 共 '+meta.total_episodes+' 集':'')
@@ -5011,7 +5011,7 @@ async function poolOpenDetail(i, season){
 async function poolPlayMenu(j){
   const e=poolEntries[j]; const box=$('poolplay'+j);
   box.innerHTML=' <span class=mut>获取直链中…</span>';
-  const d=await api('/api/pool/playurl',{entry_id:e.entry_id,name:(poolDetailTitle? poolDetailTitle+'.':'')+e.name.replace(/\s*·\s*/g,'.').replace(/_hdr/i,'')});
+  const d=await api('/api/pool/playurl',{entry_id:e.entry_id,tmdb_id:poolDetailTmdb,media_type:poolDetailType,name:(poolDetailTitle? poolDetailTitle+'.':'')+e.name.replace(/\s*·\s*/g,'.').replace(/_hdr/i,'')});
   if(!d.ok){ box.innerHTML=' <span class=err>'+esc(d.msg)+'</span>'; return; }
   const u=d.data.url;
   box.innerHTML=' <button class="small green" onclick="poolPlayInBrowser(\''+u+'\')">浏览器</button>'
@@ -5210,7 +5210,14 @@ async function loadPlayHistory(){
   const el=$('playhistory'); if(!el) return;
   const d=await api('/api/play/history'); if(!d.ok) return;
   const items=d.data||[];
-  el.innerHTML=items.length? items.map(x=>'<div class="row"><span style="cursor:pointer" onclick="playHistoryItem(\''+esc(x.entry_id||'')+'\',\''+esc(x.name)+'\')">'+esc(x.name)+'</span> <span class=mut>'+new Date(x.at*1000).toLocaleString()+'</span> <button class="small grey" onclick="delPlayHistory(\''+esc(x.name)+'\')">删除</button></div>').join('')+'<div class="row"><button class="small grey" onclick="clearPlayHistory()">清空记录</button></div>' : '<div class=mut>暂无播放记录</div>';
+  el.innerHTML=items.length? items.map(x=>'<div class="row"><span style="cursor:pointer" onclick="openHistoryDetail(\''+esc(x.tmdb_id||'')+'\',\''+esc(x.media_type||'')+'\',\''+esc(x.name)+'\')">'+esc(x.name)+'</span> <span class=mut>'+new Date(x.at*1000).toLocaleString()+'</span> <button class="small grey" onclick="delPlayHistory(\''+esc(x.name)+'\')">删除</button></div>').join('')+'<div class="row"><button class="small grey" onclick="clearPlayHistory()">清空记录</button></div>' : '<div class=mut>暂无播放记录</div>';
+}
+async function openHistoryDetail(tmdb,type,name){
+  if(!tmdb) return;
+  poolItems=[{tmdb_id:tmdb,media_type:type,title:name.split('.')[0]}];
+  switchTab('pool'); await poolOpenDetail(0);
+  const m=name.match(/S(\d+)E(\d+)/i);
+  if(m){ const ep=parseInt(m[2]); const el=document.querySelector('[data-ep="'+ep+'"]'); if(el){ el.open=true; el.scrollIntoView({behavior:'smooth',block:'center'}); } }
 }
 async function playHistoryItem(eid,name){
   if(!eid) return;
