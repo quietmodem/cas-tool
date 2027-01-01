@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.66"
+VERSION = "2.45.67"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -5020,10 +5020,11 @@ function poolEpSel(ep,v){
   poolSelHint();
 }
 function poolEpPlay(ep){
-  poolEntries.forEach((e,j)=>{ if((e.episode||0)===ep){
-    const box=$('poolplay'+j);
-    if(box && !box.innerHTML) box.innerHTML=' <span class=mut>点该源的播放按钮获取直链</span>';
-  }});
+  const cands=poolEntries.map((e,j)=>({e:e,j:j})).filter(x=>(x.e.episode||0)===ep);
+  if(!cands.length) return;
+  const score=e=>{ const m=String(e.name).match(/(\d{3,4})p/); return m? parseInt(m[1]) : 0; };
+  cands.sort((a,b)=>score(b.e)-score(a.e));
+  poolPlayMenu(cands[0].j);
 }
 function poolClearFilter(){ $('poolfilter').value=''; applyPoolFilter(); }
 function applyPoolFilter(){
