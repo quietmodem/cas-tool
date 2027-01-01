@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.80"
+VERSION = "2.45.81"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -4206,7 +4206,7 @@ button{min-height:42px}.sheet{max-width:640px}}
 <div class="row"><button class="small grey" onclick="strmCheckNow()">检查更新</button>
 <button class="small grey" onclick="strmAuditNow()">比对补漏 CAS</button>
 <button class="small grey" onclick="strmClearNow()">清空中转</button>
-<span id="strmcheckmsg" class="msg"></span></div><div id="strmtempstat" class="mut"></div><h3>播放记录</h3><div id="playhistory"></div></div></div>
+<span id="strmcheckmsg" class="msg"></span></div><div id="strmtempstat" class="mut"></div><h3>播放记录</h3><div id="playhistorymenu"></div><div id="playhistory"></div></div></div>
 
 <div id="tab-settings" style="display:none">
 <div class="card"><h2>☁️ 天翼云盘</h2>
@@ -5215,7 +5215,12 @@ async function loadPlayHistory(){
 async function playHistoryItem(eid,name){
   if(!eid) return;
   const d=await api('/api/pool/playurl',{entry_id:eid,name:name});
-  if(d.ok) window.location.href=d.data.url;
+  if(!d.ok) return;
+  const u=d.data.url;
+  const box=$('playhistorymenu'); if(box) box.innerHTML=' <a href="'+u+'"><button class="small green">浏览器</button></a>'
+    +(/iPhone|iPad|iPod|Macintosh/i.test(navigator.userAgent)? ' <a href="infuse://x-callback-url/play?url='+encodeURIComponent(u)+'"><button class="small">Infuse</button></a>' : '')
+    +' <a href="'+(/Android/i.test(navigator.userAgent)? 'intent://'+u.replace(/^https?:\/\//,'')+'#Intent;scheme=http;package=org.videolan.vlc;type=video/*;end' : 'vlc://'+u.replace(/^https?:\/\//,''))+'"><button class="small">VLC</button></a>'
+    +(/Android/i.test(navigator.userAgent)? ' <a href="intent://'+u.replace(/^https?:\/\//,'')+'#Intent;scheme=http;package=com.mxtech.videoplayer.ad;type=video/*;end"><button class="small">MX Player</button></a>' : '');
 }
 async function delPlayHistory(name){ await api('/api/play/history/delete',{name:name}); loadPlayHistory(); }
 async function clearPlayHistory(){ await api('/api/play/history/delete',{clear:true}); loadPlayHistory(); }
