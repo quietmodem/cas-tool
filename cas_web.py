@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.76"
+VERSION = "2.45.77"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -3438,6 +3438,16 @@ class Handler(BaseHTTPRequestHandler):
                     "http://" + (self.headers.get("Host") or "127.0.0.1:8099"))
                 eid = str(body.get("entry_id") or "")
                 _pname = str(body.get("name") or "play")
+                try:
+                    with _STRM_FOLLOW_LOCK:
+                        _items = strm_follows_load()
+                        for _x in _items:
+                            if _x.get("title") and _pname.startswith(_x["title"]):
+                                _x["last_play"] = _pname
+                                _x["last_play_at"] = int(time.time())
+                        _strm_follows_save(_items)
+                except Exception:
+                    pass
                 with _STRM_CACHE_LOCK:
                     _c0 = _strm_cache_load()
                     _hit0 = _c0.get(eid) or {}
@@ -5182,7 +5192,7 @@ async function loadStrmFollows(){
     '<div style="cursor:pointer" onclick="followOpenDetail('+i+')">'
     +(x.poster? '<img src="'+esc(x.poster)+'" referrerpolicy="no-referrer" loading="lazy" style="width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:6px;background:#ddd" onerror="this.style.display=\'none\'">':'<div style="width:100%;aspect-ratio:2/3;border-radius:6px;background:#ddd"></div>')
     +'<div style="font-size:.85em;margin-top:4px">'+esc(x.title)+'</div>'
-    +'<div class=mut style="font-size:.8em">'+(x.pending? '待收录蹲守中' : (x.episodes??x.count)+' 集 · CAS '+(x.cas_done??x.count))+'</div>'
+    +'<div class=mut style="font-size:.8em">'+(x.pending? '待收录蹲守中' : (x.episodes??x.count)+' 集 · CAS '+(x.cas_done??x.count))+(x.last_play? '<br>上次播放 '+esc(x.last_play):'')+'</div>'
     +'<button class="small grey" onclick="event.stopPropagation();strmUnfollow(\''+esc(String(x.tmdb_id))+'\')">取消追剧</button></div>'
   ).join('')+'</div>' : '<div class=mut>暂无追剧,在共享池详情页点「追剧」加入</div>';
 }
