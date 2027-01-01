@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.55"
+VERSION = "2.45.56"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -5860,8 +5860,8 @@ function renderM139Entries(){
   $('m139entries').innerHTML = vis.length? vis.map(x=> x.e.is_dir
     ? '<div class="row dirrow" onclick="m139Down('+x.i+')"><span>📁</span><span class="grow">'+esc(x.e.name)+'</span></div>'
     : (x.e.name.toLowerCase().endsWith('.cas')
-      ? '<div class=row><span class=grow>📄 '+esc(x.e.name)+'<br><span class=mut>'+fmtSize(x.e.size)+'
-      : '<div class=row><input type="checkbox" style="width:auto" onchange="genChk139Change(this,'+x.i+')"'+(genSel139.has(x.e.id)?' checked':'')+'><span class=grow>📄 '+esc(x.e.name)+'<br><span class=mut>'+fmtSize(x.e.size)+'+x.i+')">生成 CAS</button></div>')
+      ? '<div class=row><span class=grow>📄 '+esc(x.e.name)+'<br><span class=mut>'+fmtSize(x.e.size)+'</span></span></div>'
+      : '<div class=row><input type="checkbox" style="width:auto" onchange="genChk139Change(this,'+x.i+')"'+(genSel139.has(x.e.id)?' checked':'')+'><span class=grow>📄 '+esc(x.e.name)+'<br><span class=mut>'+fmtSize(x.e.size)+'</span></span><button class="small" onclick="genCas139('+x.i+')">生成 CAS</button></div>')
   ).join('') : '<span class=mut>'+(q?'没有匹配的文件或文件夹':'当前目录为空')+'</span>';
   updateGenBatchBtn139();
 }
@@ -5955,8 +5955,8 @@ function renderGenEntries(){
   $('entries').innerHTML = vis.length? vis.map(e=>{
     const p = (curPath==='/'?'':curPath)+'/'+e.name;
     if(e.is_dir) return '<div class="row dirrow" onclick="enterDir(\''+esc(p)+'\')"><span>📁</span><span class="grow">'+esc(e.name)+'</span></div>';
-    if(e.name.toLowerCase().endsWith('.cas')) return '<div class=row><span class=grow>📄 '+esc(e.name)+'<br><span class=mut>'+fmtSize(e.size)+';
-    return '<div class=row><input type="checkbox" style="width:auto" onchange="genChkChange(this,\''+esc(p)+'\')"'+(genSel.has(p)?' checked':'')+'><span class=grow>📄 '+esc(e.name)+'<br><span class=mut>'+fmtSize(e.size)+''+esc(p)+'\','+e.size+')">生成 CAS</button></div>';
+    if(e.name.toLowerCase().endsWith('.cas')) return '<div class=row><span class=grow>📄 '+esc(e.name)+'<br><span class=mut>'+fmtSize(e.size)+'</span></span></div>';
+    return '<div class=row><input type="checkbox" style="width:auto" onchange="genChkChange(this,\''+esc(p)+'\')"'+(genSel.has(p)?' checked':'')+'><span class=grow>📄 '+esc(e.name)+'<br><span class=mut>'+fmtSize(e.size)+'</span></span><button class="small" onclick="genCas(\''+esc(p)+'\','+e.size+')">生成 CAS</button></div>';
   }).join('') : '<div class=mut>'+(q?'没有匹配的文件或文件夹':'当前目录为空')+'</div>';
   updateGenBatchBtn();
 }
