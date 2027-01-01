@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.70"
+VERSION = "2.45.71"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1881,6 +1881,19 @@ def pool_series(tmdb_id, media_type, season=None):
         seen.add(e["entry_id"])
         uniq.append(e)
     uniq.sort(key=lambda e: (e["season"] or 0, e["episode"] or 0, e["name"]))
+    try:
+        _s = load_settings()
+        _temp = (_s.get("strm_temp_dir") or "").rstrip("/")
+        if _temp:
+            _names = {e.get("name") for e in ol_list(_temp)
+                      if not e.get("is_dir")}
+            with _STRM_CACHE_LOCK:
+                _cache = _strm_cache_load()
+            for e in uniq:
+                _fn = (_cache.get(str(e["entry_id"])) or {}).get("name")
+                e["restored"] = bool(_fn and _fn in _names)
+    except Exception:  # noqa: BLE001
+        pass
     cur = inner.get("season") if isinstance(inner, dict) else None
     stats = inner.get("season_stats") if isinstance(inner, dict) else None
     return {"meta": meta, "entries": uniq, "seasons": seasons, "season": cur,
@@ -4936,7 +4949,7 @@ async function poolOpenDetail(i, season){
         _missing.push('E'+String(ep).padStart(2,'0')+' '+(((d.data.ep_states||{})[ep]||{}).dead>0?'已失效':'无源'));
     }
     const _row=(e,j)=>'<div data-kw="'+esc(e.name+' '+(e.quality||''))+'"><label><input type="checkbox" class="poolchk" onchange="poolSelHint()" data-i="'+j+'" style="width:auto"> '
-      +esc(e.name)+'</label> <span class=mut>'+poolFmtSize(e.size)+'</span> <button class="small grey" onclick="poolPlayMenu('+j+')">播放</button><span id="poolplay'+j+'"></span></div>';
+      +esc(e.name)+'</label> <span class=mut>'+poolFmtSize(e.size)+'</span>'+(e.restored? ' <span style="color:#177245">已还原</span>':'')+' <button class="small grey" onclick="poolPlayMenu('+j+')">播放</button><span id="poolplay'+j+'"></span></div>';
     const _eps={}; poolEntries.forEach((e,j)=>{ const k=e.episode||0; (_eps[k]=_eps[k]||[]).push(j); });
     const _keys=Object.keys(_eps).map(Number).sort((a,b)=>a-b);
     html+='<div id="poolentrylist">'+(_keys.length>1&&_keys.some(k=>k>0)
