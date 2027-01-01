@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.58"
+VERSION = "2.45.59"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -2428,6 +2428,14 @@ def _strm_play_resolve(entry_id, name, rel_dir, temp, s):
                                  % (fails[0]["msg"] if fails else "无可用源"))
             cas_b64 = items[0]["b64"]
             fname = items[0]["info"].get("name") or items[0]["name"]
+            if name and not str(entry_id).startswith("local-"):
+                try:
+                    _ext = os.path.splitext(fname)[1] or ".mkv"
+                    cas_b64 = base64.b64encode(ct.rename_cas_bytes(
+                        base64.b64decode(cas_b64), name + _ext)).decode("ascii")
+                    fname = name + _ext
+                except Exception:  # noqa: BLE001
+                    pass
             cache[str(entry_id)] = {"cas_b64": cas_b64, "name": fname,
                                     "ts": int(time.time())}
             _strm_cache_save(cache)
@@ -3415,6 +3423,24 @@ class Handler(BaseHTTPRequestHandler):
                 base = (s.get("strm_base_url") or "").rstrip("/") or (
                     "http://" + (self.headers.get("Host") or "127.0.0.1:8099"))
                 eid = str(body.get("entry_id") or "")
+                _pname = str(body.get("name") or "play")
+                with _STRM_CACHE_LOCK:
+                    _c0 = _strm_cache_load()
+                    _hit0 = _c0.get(eid) or {}
+                    if eid and _hit0.get("cas_b64"):
+                        try:
+                            _ext0 = os.path.splitext(
+                                _hit0.get("name") or "")[1] or ".mkv"
+                            _ren0 = ct.rename_cas_bytes(
+                                base64.b64decode(_hit0["cas_b64"]),
+                                _pname + _ext0)
+                            _hit0["cas_b64"] = base64.b64encode(
+                                _ren0).decode("ascii")
+                            _hit0["name"] = _pname + _ext0
+                            _c0[eid] = _hit0
+                            _strm_cache_save(_c0)
+                        except Exception:  # noqa: BLE001
+                            pass
                 if body.get("b64"):
                     import hashlib as _hl2
                     eid = "local-" + _hl2.sha1(
@@ -4929,7 +4955,7 @@ async function poolOpenDetail(i, season){
 async function poolPlayMenu(j){
   const e=poolEntries[j]; const box=$('poolplay'+j);
   box.innerHTML=' <span class=mut>获取直链中…</span>';
-  const d=await api('/api/pool/playurl',{entry_id:e.entry_id,name:e.name});
+  const d=await api('/api/pool/playurl',{entry_id:e.entry_id,name:(poolDetailTitle? poolDetailTitle+'.':'')+e.name.replace(/\s*·\s*/g,'.').replace(/_hdr/i,'')});
   if(!d.ok){ box.innerHTML=' <span class=err>'+esc(d.msg)+'</span>'; return; }
   const u=d.data.url;
   box.innerHTML=' <button class="small green" onclick="poolPlayInBrowser(\''+u+'\')">浏览器播放</button>'
