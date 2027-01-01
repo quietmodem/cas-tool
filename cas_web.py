@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.56"
+VERSION = "2.45.57"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -4933,7 +4933,8 @@ async function poolPlayMenu(j){
   if(!d.ok){ box.innerHTML=' <span class=err>'+esc(d.msg)+'</span>'; return; }
   const u=d.data.url;
   box.innerHTML=' <button class="small green" onclick="poolPlayInBrowser(\''+u+'\')">浏览器播放</button>'
-    +' <button class="small" onclick="window.open(\''+u+'\',\'_blank\')">外部播放器</button>'
+    +' <a href="infuse://x-callback-url/play?url='+encodeURIComponent(u)+'"><button class="small">Infuse 播放</button></a>'
+    +' <a href="vlc://'+u.replace(/^https?:\/\//,'')+'"><button class="small">VLC 播放</button></a>'
     +' <button class="small grey" onclick="navigator.clipboard.writeText(\''+u+'\');this.textContent=\'已复制\'">复制直链</button>'
     +' <a href="'+u+'" download><button class="small grey">下载源文件</button></a>'
     +'<div id="poolplayer"></div>';
@@ -4949,7 +4950,8 @@ async function scanPlayMenu(i){
   if(!d.ok){ box.innerHTML=' <span class=err>'+esc(d.msg)+'</span>'; return; }
   const u=d.data.url;
   box.innerHTML=' <button class="small green" onclick="scanPlayInBrowser('+i+',\''+u+'\')">浏览器播放</button>'
-    +' <button class="small" onclick="window.open(\''+u+'\',\'_blank\')">外部播放器</button>'
+    +' <a href="infuse://x-callback-url/play?url='+encodeURIComponent(u)+'"><button class="small">Infuse 播放</button></a>'
+    +' <a href="vlc://'+u.replace(/^https?:\/\//,'')+'"><button class="small">VLC 播放</button></a>'
     +' <button class="small grey" onclick="navigator.clipboard.writeText(\''+u+'\');this.textContent=\'已复制\'">复制直链</button>'
     +' <a href="'+u+'" download><button class="small grey">下载源文件</button></a>'
     +'<div id="scanplayer'+i+'"></div>';
