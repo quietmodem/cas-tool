@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.79"
+VERSION = "2.45.80"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -3469,7 +3469,7 @@ class Handler(BaseHTTPRequestHandler):
                                 _x["last_play_at"] = int(time.time())
                         _strm_follows_save(_items)
                         _h=[x for x in play_history_load() if x.get("name")!=_pname]
-                        _h.insert(0,{"name":_pname,"at":int(time.time())})
+                        _h.insert(0,{"name":_pname,"at":int(time.time()),"entry_id":eid})
                         _play_history_save(_h[:100])
                 except Exception:
                     pass
@@ -5210,7 +5210,12 @@ async function loadPlayHistory(){
   const el=$('playhistory'); if(!el) return;
   const d=await api('/api/play/history'); if(!d.ok) return;
   const items=d.data||[];
-  el.innerHTML=items.length? items.map(x=>'<div class="row"><span>'+esc(x.name)+'</span> <span class=mut>'+new Date(x.at*1000).toLocaleString()+'</span> <button class="small grey" onclick="delPlayHistory(\''+esc(x.name)+'\')">删除</button></div>').join('')+'<div class="row"><button class="small grey" onclick="clearPlayHistory()">清空记录</button></div>' : '<div class=mut>暂无播放记录</div>';
+  el.innerHTML=items.length? items.map(x=>'<div class="row"><span style="cursor:pointer" onclick="playHistoryItem(\''+esc(x.entry_id||'')+'\',\''+esc(x.name)+'\')">'+esc(x.name)+'</span> <span class=mut>'+new Date(x.at*1000).toLocaleString()+'</span> <button class="small grey" onclick="delPlayHistory(\''+esc(x.name)+'\')">删除</button></div>').join('')+'<div class="row"><button class="small grey" onclick="clearPlayHistory()">清空记录</button></div>' : '<div class=mut>暂无播放记录</div>';
+}
+async function playHistoryItem(eid,name){
+  if(!eid) return;
+  const d=await api('/api/pool/playurl',{entry_id:eid,name:name});
+  if(d.ok) window.location.href=d.data.url;
 }
 async function delPlayHistory(name){ await api('/api/play/history/delete',{name:name}); loadPlayHistory(); }
 async function clearPlayHistory(){ await api('/api/play/history/delete',{clear:true}); loadPlayHistory(); }
