@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.64"
+VERSION = "2.45.65"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -4929,14 +4929,11 @@ async function poolOpenDetail(i, season){
       +'<span class=mut id="poolcount"></span></div>';
     const _st=(d.data.season_stats||[]).find(s=>s.season===d.data.season);
     const _seasonTotal=_st? _st.episodes : Math.max(0,...poolEntries.map(e=>e.episode||0));
+    const _missing=[];
     if(meta.media_type==='tv'&&_seasonTotal){
-      const cnt={},dt={}; poolEntries.forEach(e=>{if(e.episode){cnt[e.episode]=(cnt[e.episode]||0)+1; if(e.air_date)dt[e.episode]=e.air_date;}});
-      html+='<div style="display:flex;flex-wrap:wrap;gap:6px;margin:8px 0">';
-      for(let ep=1;ep<=_seasonTotal;ep++){
-        html+= cnt[ep]? '<span style="border:1px solid #d8d2c2;border-radius:6px;padding:3px 8px;font-size:.8em">E'+String(ep).padStart(2,'0')+' <span style="color:#177245">'+cnt[ep]+' 源</span>'+(dt[ep]?'<br><span class=mut>'+esc(String(dt[ep]).slice(0,10))+'</span>':'')+'</span>'
-          : '<span style="border:1px dashed #c9c2ae;border-radius:6px;padding:3px 8px;font-size:.8em;color:#a33">E'+String(ep).padStart(2,'0')+' '+(((d.data.ep_states||{})[ep]||{}).dead>0?'已失效':'无源')+'</span>';
-      }
-      html+='</div>';
+      const cnt={}; poolEntries.forEach(e=>{if(e.episode)cnt[e.episode]=(cnt[e.episode]||0)+1;});
+      for(let ep=1;ep<=_seasonTotal;ep++) if(!cnt[ep])
+        _missing.push('E'+String(ep).padStart(2,'0')+' '+(((d.data.ep_states||{})[ep]||{}).dead>0?'已失效':'无源'));
     }
     const _row=(e,j)=>'<div data-kw="'+esc(e.name+' '+(e.quality||''))+'"><label><input type="checkbox" class="poolchk" onchange="poolSelHint()" data-i="'+j+'" style="width:auto"> '
       +esc(e.name)+'</label> <span class=mut>'+poolFmtSize(e.size)+'</span> <button class="small grey" onclick="poolPlayMenu('+j+')">播放</button><span id="poolplay'+j+'"></span></div>';
@@ -4948,7 +4945,7 @@ async function poolOpenDetail(i, season){
           +' <button class="small grey" onclick="event.preventDefault();this.closest(\'details\').open=true;poolEpSel('+k+',true)">全选本集</button>'
           +' <button class="small grey" onclick="event.preventDefault();poolEpSel('+k+',false)">取消</button>'
           +'</summary>'+_eps[k].map(j=>_row(poolEntries[j],j)).join('')+'</details>').join('')
-      : poolEntries.map(_row).join(''))+'</div>';
+      : poolEntries.map(_row).join(''))+(_missing.length? '<div class=mut style="color:#a33;padding:4px 0">'+_missing.join(' · ')+'</div>':'')+'</div>';
     html+='<div class="row"><button class="green" onclick="poolIssueSelected()">取用 CAS</button>'
       +'<button onclick="openPoolSave()">另存 CAS</button>'
       +'<button onclick="openPoolRestore()">还原到网盘</button>'
@@ -5032,6 +5029,7 @@ function poolSelHint(){
     : '未勾选:生成全部 STRM;勾选后只处理已选源';
 }
 function poolCheckAll(v){
+  document.querySelectorAll('#poolentrylist details').forEach(d=>d.open=true);
   document.querySelectorAll('.poolchk').forEach(c=>{
     if(v && !rowVisible(c)) return;
     c.checked=v;
