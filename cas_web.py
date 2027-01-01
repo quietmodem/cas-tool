@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.62"
+VERSION = "2.45.63"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -4942,7 +4942,7 @@ async function poolOpenDetail(i, season){
     html+='<div id="poolentrylist">'+(_keys.length>1&&_keys.some(k=>k>0)
       ? _keys.map(k=>'<details'+(k===_keys.find(x=>x>0)?' open':'')+'><summary style="cursor:pointer;padding:4px 0">'
           +(k>0? 'E'+String(k).padStart(2,'0')+' · '+_eps[k].length+' 源':'其他 · '+_eps[k].length+' 源')
-          +' <button class="small grey" onclick="event.preventDefault();this.closest('details').open=true;poolEpSel('+k+',true)">全选本集</button>'
+          +' <button class="small grey" onclick="event.preventDefault();this.closest(\'details\').open=true;poolEpSel('+k+',true)">全选本集</button>'
           +' <button class="small grey" onclick="event.preventDefault();poolEpSel('+k+',false)">取消</button>'
           +'</summary>'+_eps[k].map(j=>_row(poolEntries[j],j)).join('')+'</details>').join('')
       : poolEntries.map(_row).join(''))+'</div>';
