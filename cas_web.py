@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.60"
+VERSION = "2.45.61"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -4942,6 +4942,8 @@ async function poolOpenDetail(i, season){
     html+='<div id="poolentrylist">'+(_keys.length>1&&_keys.some(k=>k>0)
       ? _keys.map(k=>'<details'+(k===_keys.find(x=>x>0)?' open':'')+'><summary style="cursor:pointer;padding:4px 0">'
           +(k>0? 'E'+String(k).padStart(2,'0')+' · '+_eps[k].length+' 源':'其他 · '+_eps[k].length+' 源')
+          +' <button class="small grey" onclick="event.preventDefault();poolEpSel('+k+',true)">全选本集</button>'
+          +' <button class="small grey" onclick="event.preventDefault();poolEpSel('+k+',false)">取消</button>'
           +'</summary>'+_eps[k].map(j=>_row(poolEntries[j],j)).join('')+'</details>').join('')
       : poolEntries.map(_row).join(''))+'</div>';
     html+='<div class="row"><button class="green" onclick="poolIssueSelected()">取用 CAS</button>'
@@ -4966,6 +4968,8 @@ async function poolPlayMenu(j){
   box.innerHTML=' <button class="small green" onclick="poolPlayInBrowser(\''+u+'\')">浏览器播放</button>'
     +' <a href="infuse://x-callback-url/play?url='+encodeURIComponent(u)+'"><button class="small">Infuse 播放</button></a>'
     +' <a href="vlc://'+u.replace(/^https?:\/\//,'')+'"><button class="small">VLC 播放</button></a>'
+    +' <a href="potplayer://'+u+'"><button class="small">PotPlayer 播放</button></a>'
+    +' <a href="nplayer-'+u+'"><button class="small">nPlayer 播放</button></a>'
     +' <button class="small grey" onclick="copyText(\''+u+'\',this)">复制直链</button>'
     +' <a href="'+u+'" download><button class="small grey">下载源文件</button></a>'
     +'<div id="poolplayer"></div>';
@@ -4983,6 +4987,8 @@ async function scanPlayMenu(i){
   box.innerHTML=' <button class="small green" onclick="scanPlayInBrowser('+i+',\''+u+'\')">浏览器播放</button>'
     +' <a href="infuse://x-callback-url/play?url='+encodeURIComponent(u)+'"><button class="small">Infuse 播放</button></a>'
     +' <a href="vlc://'+u.replace(/^https?:\/\//,'')+'"><button class="small">VLC 播放</button></a>'
+    +' <a href="potplayer://'+u+'"><button class="small">PotPlayer 播放</button></a>'
+    +' <a href="nplayer-'+u+'"><button class="small">nPlayer 播放</button></a>'
     +' <button class="small grey" onclick="copyText(\''+u+'\',this)">复制直链</button>'
     +' <a href="'+u+'" download><button class="small grey">下载源文件</button></a>'
     +'<div id="scanplayer'+i+'"></div>';
@@ -5004,6 +5010,13 @@ function copyFallback(t,done){
   try{ document.execCommand('copy'); done(); }
   catch(e){ prompt('复制直链',t); }
   document.body.removeChild(ta);
+}
+function poolEpSel(ep,v){
+  poolEntries.forEach((e,j)=>{ if((e.episode||0)===ep){
+    const c=document.querySelector('.poolchk[data-i="'+j+'"]');
+    if(c) c.checked=v;
+  }});
+  poolSelHint();
 }
 function poolClearFilter(){ $('poolfilter').value=''; applyPoolFilter(); }
 function applyPoolFilter(){
