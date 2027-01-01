@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.59"
+VERSION = "2.45.60"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -4935,10 +4935,15 @@ async function poolOpenDetail(i, season){
       }
       html+='</div>';
     }
-    html+='<div id="poolentrylist">'+poolEntries.map((e,j)=>
-      '<div data-kw="'+esc(e.name+' '+(e.quality||''))+'"><label><input type="checkbox" class="poolchk" onchange="poolSelHint()" data-i="'+j+'" style="width:auto"> '
-      +esc(e.name)+'</label> <span class=mut>'+poolFmtSize(e.size)+'</span> <button class="small grey" onclick="poolPlayMenu('+j+')">播放</button><span id="poolplay'+j+'"></span></div>'
-    ).join('')+'</div>';
+    const _row=(e,j)=>'<div data-kw="'+esc(e.name+' '+(e.quality||''))+'"><label><input type="checkbox" class="poolchk" onchange="poolSelHint()" data-i="'+j+'" style="width:auto"> '
+      +esc(e.name)+'</label> <span class=mut>'+poolFmtSize(e.size)+'</span> <button class="small grey" onclick="poolPlayMenu('+j+')">播放</button><span id="poolplay'+j+'"></span></div>';
+    const _eps={}; poolEntries.forEach((e,j)=>{ const k=e.episode||0; (_eps[k]=_eps[k]||[]).push(j); });
+    const _keys=Object.keys(_eps).map(Number).sort((a,b)=>a-b);
+    html+='<div id="poolentrylist">'+(_keys.length>1&&_keys.some(k=>k>0)
+      ? _keys.map(k=>'<details'+(k===_keys.find(x=>x>0)?' open':'')+'><summary style="cursor:pointer;padding:4px 0">'
+          +(k>0? 'E'+String(k).padStart(2,'0')+' · '+_eps[k].length+' 源':'其他 · '+_eps[k].length+' 源')
+          +'</summary>'+_eps[k].map(j=>_row(poolEntries[j],j)).join('')+'</details>').join('')
+      : poolEntries.map(_row).join(''))+'</div>';
     html+='<div class="row"><button class="green" onclick="poolIssueSelected()">取用 CAS</button>'
       +'<button onclick="openPoolSave()">另存 CAS</button>'
       +'<button onclick="openPoolRestore()">还原到网盘</button>'
