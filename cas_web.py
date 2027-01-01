@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.53"
+VERSION = "2.45.54"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -3406,6 +3406,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self.ok(strm_audit_once())
             if path == "/api/pool/strm/cleanup":
                 return self.ok({"removed": strm_temp_cleanup()})
+            if path == "/api/pool/playurl":
+                s = load_settings()
+                if not s.get("strm_token"):
+                    import secrets as _secrets
+                    s["strm_token"] = _secrets.token_urlsafe(24)
+                    store_settings(s)
+                base = (s.get("strm_base_url") or "").rstrip("/") or (
+                    "http://" + (self.headers.get("Host") or "127.0.0.1:8099"))
+                url = "%s/play/%s?t=%s&name=%s&p=" % (
+                    base, urllib.parse.quote(str(body.get("entry_id") or "")),
+                    urllib.parse.quote(s["strm_token"]),
+                    urllib.parse.quote(str(body.get("name") or "play")))
+                return self.ok({"url": url})
             if path == "/api/pool/strm/tempstat":
                 return self.ok(strm_temp_stat())
             if path == "/api/pool/strm/clear":
@@ -4886,7 +4899,7 @@ async function poolOpenDetail(i, season){
     }
     html+='<div id="poolentrylist">'+poolEntries.map((e,j)=>
       '<div data-kw="'+esc(e.name+' '+(e.quality||''))+'"><label><input type="checkbox" class="poolchk" onchange="poolSelHint()" data-i="'+j+'" style="width:auto"> '
-      +esc(e.name)+'</label> <span class=mut>'+poolFmtSize(e.size)+'</span></div>'
+      +esc(e.name)+'</label> <span class=mut>'+poolFmtSize(e.size)+'</span> <button class="small grey" onclick="poolPlayMenu('+j+')">播放</button><span id="poolplay'+j+'"></span></div>'
     ).join('')+'</div>';
     html+='<div class="row"><button class="green" onclick="poolIssueSelected()">取用 CAS</button>'
       +'<button onclick="openPoolSave()">另存 CAS</button>'
@@ -4900,6 +4913,22 @@ async function poolOpenDetail(i, season){
   html=html.replace('</h2>','</h2><button class="small grey" style="position:sticky;top:8px;float:right;z-index:2" onclick="document.getElementById(\'pooldetail\').innerHTML=\'\';document.body.style.overflow=\'\'">关闭</button>');
   $('pooldetail').innerHTML=html; document.body.style.overflow='hidden';
   poolRefreshFollowBtn();
+}
+async function poolPlayMenu(j){
+  const e=poolEntries[j]; const box=$('poolplay'+j);
+  box.innerHTML=' <span class=mut>获取直链中…</span>';
+  const d=await api('/api/pool/playurl',{entry_id:e.entry_id,name:e.name});
+  if(!d.ok){ box.innerHTML=' <span class=err>'+esc(d.msg)+'</span>'; return; }
+  const u=d.data.url;
+  box.innerHTML=' <button class="small green" onclick="poolPlayInBrowser(\''+u+'\')">浏览器播放</button>'
+    +' <button class="small" onclick="window.open(\''+u+'\',\'_blank\')">外部播放器</button>'
+    +' <button class="small grey" onclick="navigator.clipboard.writeText(\''+u+'\');this.textContent=\'已复制\'">复制直链</button>'
+    +' <a href="'+u+'" download><button class="small grey">下载源文件</button></a>'
+    +'<div id="poolplayer"></div>';
+}
+function poolPlayInBrowser(u){
+  $('poolplayer').innerHTML='<video controls autoplay style="width:100%;max-height:60vh;background:#000" src="'+u+'"></video>'
+    +'<div class=mut>MKV/HEVC 在浏览器可能播不了或无声音,可改用外部播放器</div>';
 }
 function poolClearFilter(){ $('poolfilter').value=''; applyPoolFilter(); }
 function applyPoolFilter(){
