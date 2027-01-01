@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.57"
+VERSION = "2.45.58"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -4935,12 +4935,12 @@ async function poolPlayMenu(j){
   box.innerHTML=' <button class="small green" onclick="poolPlayInBrowser(\''+u+'\')">浏览器播放</button>'
     +' <a href="infuse://x-callback-url/play?url='+encodeURIComponent(u)+'"><button class="small">Infuse 播放</button></a>'
     +' <a href="vlc://'+u.replace(/^https?:\/\//,'')+'"><button class="small">VLC 播放</button></a>'
-    +' <button class="small grey" onclick="navigator.clipboard.writeText(\''+u+'\');this.textContent=\'已复制\'">复制直链</button>'
+    +' <button class="small grey" onclick="copyText(\''+u+'\',this)">复制直链</button>'
     +' <a href="'+u+'" download><button class="small grey">下载源文件</button></a>'
     +'<div id="poolplayer"></div>';
 }
 function poolPlayInBrowser(u){
-  $('poolplayer').innerHTML='<video controls autoplay style="width:100%;max-height:60vh;background:#000" src="'+u+'"></video>'
+  $('poolplayer').innerHTML='<video controls autoplay style="width:100%;max-height:60vh;background:#000" src="'+u+'" onerror="this.outerHTML=\'<div class=err>浏览器无法播放此格式,请用 Infuse/VLC 播放</div>\'"></video>'
     +'<div class=mut>MKV/HEVC 在浏览器可能播不了或无声音,可改用外部播放器</div>';
 }
 async function scanPlayMenu(i){
@@ -4952,13 +4952,27 @@ async function scanPlayMenu(i){
   box.innerHTML=' <button class="small green" onclick="scanPlayInBrowser('+i+',\''+u+'\')">浏览器播放</button>'
     +' <a href="infuse://x-callback-url/play?url='+encodeURIComponent(u)+'"><button class="small">Infuse 播放</button></a>'
     +' <a href="vlc://'+u.replace(/^https?:\/\//,'')+'"><button class="small">VLC 播放</button></a>'
-    +' <button class="small grey" onclick="navigator.clipboard.writeText(\''+u+'\');this.textContent=\'已复制\'">复制直链</button>'
+    +' <button class="small grey" onclick="copyText(\''+u+'\',this)">复制直链</button>'
     +' <a href="'+u+'" download><button class="small grey">下载源文件</button></a>'
     +'<div id="scanplayer'+i+'"></div>';
 }
 function scanPlayInBrowser(i,u){
-  $('scanplayer'+i).innerHTML='<video controls autoplay style="width:100%;max-height:60vh;background:#000" src="'+u+'"></video>'
+  $('scanplayer'+i).innerHTML='<video controls autoplay style="width:100%;max-height:60vh;background:#000" src="'+u+'" onerror="this.outerHTML=\'<div class=err>浏览器无法播放此格式,请用 Infuse/VLC 播放</div>\'"></video>'
     +'<div class=mut>MKV/HEVC 在浏览器可能播不了或无声音,可改用外部播放器</div>';
+}
+function copyText(t,btn){
+  const done=()=>{ if(btn) btn.textContent='已复制'; };
+  if(navigator.clipboard&&window.isSecureContext){
+    navigator.clipboard.writeText(t).then(done).catch(()=>copyFallback(t,done));
+  } else copyFallback(t,done);
+}
+function copyFallback(t,done){
+  const ta=document.createElement('textarea'); ta.value=t;
+  ta.style.position='fixed'; ta.style.opacity='0';
+  document.body.appendChild(ta); ta.focus(); ta.select();
+  try{ document.execCommand('copy'); done(); }
+  catch(e){ prompt('复制直链',t); }
+  document.body.removeChild(ta);
 }
 function poolClearFilter(){ $('poolfilter').value=''; applyPoolFilter(); }
 function applyPoolFilter(){
