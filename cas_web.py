@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.71"
+VERSION = "2.45.72"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -4949,7 +4949,7 @@ async function poolOpenDetail(i, season){
         _missing.push('E'+String(ep).padStart(2,'0')+' '+(((d.data.ep_states||{})[ep]||{}).dead>0?'已失效':'无源'));
     }
     const _row=(e,j)=>'<div data-kw="'+esc(e.name+' '+(e.quality||''))+'"><label><input type="checkbox" class="poolchk" onchange="poolSelHint()" data-i="'+j+'" style="width:auto"> '
-      +esc(e.name)+'</label> <span class=mut>'+poolFmtSize(e.size)+'</span>'+(e.restored? ' <span style="color:#177245">已还原</span>':'')+' <button class="small grey" onclick="poolPlayMenu('+j+')">播放</button><span id="poolplay'+j+'"></span></div>';
+      +esc(e.name)+'</label> <span class=mut>'+poolFmtSize(e.size)+'</span>'+(e.restored? ' <span style="color:#177245" title="已还原">●</span>':'')+' <button class="small grey" onclick="poolPlayMenu('+j+')">播放</button><span id="poolplay'+j+'"></span></div>';
     const _eps={}; poolEntries.forEach((e,j)=>{ const k=e.episode||0; (_eps[k]=_eps[k]||[]).push(j); });
     const _keys=Object.keys(_eps).map(Number).sort((a,b)=>a-b);
     html+='<div id="poolentrylist">'+(_keys.length>1&&_keys.some(k=>k>0)
@@ -4979,13 +4979,13 @@ async function poolPlayMenu(j){
   const d=await api('/api/pool/playurl',{entry_id:e.entry_id,name:(poolDetailTitle? poolDetailTitle+'.':'')+e.name.replace(/\s*·\s*/g,'.').replace(/_hdr/i,'')});
   if(!d.ok){ box.innerHTML=' <span class=err>'+esc(d.msg)+'</span>'; return; }
   const u=d.data.url;
-  box.innerHTML=' <button class="small green" onclick="poolPlayInBrowser(\''+u+'\')">浏览器播放</button>'
-    +' <a href="infuse://x-callback-url/play?url='+encodeURIComponent(u)+'"><button class="small">Infuse 播放</button></a>'
-    +' <a href="vlc://'+u.replace(/^https?:\/\//,'')+'"><button class="small">VLC 播放</button></a>'
-    +' <a href="potplayer://'+u+'"><button class="small">PotPlayer 播放</button></a>'
-    +' <a href="nplayer-'+u+'"><button class="small">nPlayer 播放</button></a>'
+  box.innerHTML=' <button class="small green" onclick="poolPlayInBrowser(\''+u+'\')">浏览器</button>'
+    +' <a href="infuse://x-callback-url/play?url='+encodeURIComponent(u)+'"><button class="small">Infuse</button></a>'
+    +' <a href="vlc://'+u.replace(/^https?:\/\//,'')+'"><button class="small">VLC</button></a>'
+    +' <a href="potplayer://'+u+'"><button class="small">PotPlayer</button></a>'
+    +' <a href="nplayer-'+u+'"><button class="small">nPlayer</button></a>'
     +' <button class="small grey" onclick="copyText(\''+u+'\',this)">复制直链</button>'
-    +' <a href="'+u+'" download><button class="small grey">下载源文件</button></a>'
+    +' <a href="'+u+'" download><button class="small grey">下载</button></a>'
     +'<div id="poolplayer"></div>';
 }
 function poolPlayInBrowser(u){
@@ -4998,13 +4998,13 @@ async function scanPlayMenu(i){
   const d=await api('/api/pool/playurl',{b64:it.b64,name:it.info.name});
   if(!d.ok){ box.innerHTML=' <span class=err>'+esc(d.msg)+'</span>'; return; }
   const u=d.data.url;
-  box.innerHTML=' <button class="small green" onclick="scanPlayInBrowser('+i+',\''+u+'\')">浏览器播放</button>'
-    +' <a href="infuse://x-callback-url/play?url='+encodeURIComponent(u)+'"><button class="small">Infuse 播放</button></a>'
-    +' <a href="vlc://'+u.replace(/^https?:\/\//,'')+'"><button class="small">VLC 播放</button></a>'
-    +' <a href="potplayer://'+u+'"><button class="small">PotPlayer 播放</button></a>'
-    +' <a href="nplayer-'+u+'"><button class="small">nPlayer 播放</button></a>'
+  box.innerHTML=' <button class="small green" onclick="scanPlayInBrowser('+i+',\''+u+'\')">浏览器</button>'
+    +' <a href="infuse://x-callback-url/play?url='+encodeURIComponent(u)+'"><button class="small">Infuse</button></a>'
+    +' <a href="vlc://'+u.replace(/^https?:\/\//,'')+'"><button class="small">VLC</button></a>'
+    +' <a href="potplayer://'+u+'"><button class="small">PotPlayer</button></a>'
+    +' <a href="nplayer-'+u+'"><button class="small">nPlayer</button></a>'
     +' <button class="small grey" onclick="copyText(\''+u+'\',this)">复制直链</button>'
-    +' <a href="'+u+'" download><button class="small grey">下载源文件</button></a>'
+    +' <a href="'+u+'" download><button class="small grey">下载</button></a>'
     +'<div id="scanplayer'+i+'"></div>';
 }
 function scanPlayInBrowser(i,u){
