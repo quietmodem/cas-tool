@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.63"
+VERSION = "2.45.64"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -3258,7 +3258,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/healthz":
             return self.send_bytes("ok", "text/plain")
         if path.startswith("/play/"):
-            entry_id = urllib.parse.unquote(path[len("/play/"):])
+            entry_id = urllib.parse.unquote(
+                path[len("/play/"):].split("/")[0])
             t0 = time.time()
             try:
                 url = strm_play_url(entry_id, (qs.get("t") or [""])[0],
@@ -3451,10 +3452,12 @@ class Handler(BaseHTTPRequestHandler):
                                    "name": str(body.get("name") or "play"),
                                    "ts": int(time.time())}
                         _strm_cache_save(_c)
-                url = "%s/play/%s?t=%s&name=%s&p=" % (
+                _nm = str(body.get("name") or "play")
+                url = "%s/play/%s/%s.mkv?t=%s&name=%s&p=" % (
                     base, urllib.parse.quote(eid),
+                    urllib.parse.quote(_nm),
                     urllib.parse.quote(s["strm_token"]),
-                    urllib.parse.quote(str(body.get("name") or "play")))
+                    urllib.parse.quote(_nm))
                 return self.ok({"url": url})
             if path == "/api/pool/strm/tempstat":
                 return self.ok(strm_temp_stat())
