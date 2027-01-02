@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.89"
+VERSION = "2.45.90"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -1859,7 +1859,7 @@ def pool_series(tmdb_id, media_type, season=None):
                 if variant.lower() == "unknown":
                     variant = ""
                 label = "S%02dE%02d" % (int(cur_season or 0), int(ep_no or 0)) \
-                    if ep_no is not None else "条目"
+                    if ep_no else (variant or "条目")
                 entries.append({
                     "entry_id": s["entry_id"],
                     "name": label + (" · " + variant if variant else ""),
