@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.82"
+VERSION = "2.45.83"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -2612,19 +2612,20 @@ def strm_follow_check_once(host=""):
                 "media_type": item.get("media_type"),
                 "title": item.get("title"), "year": item.get("year")}
         try:
-            count = len(_pool_best_entries(body))
-            if count > int(item.get("count") or 0):
+            _eps = len({e.get("episode") for e in _pool_best_entries(body) if e.get("episode")})
+            count = _eps or len(_pool_best_entries(body))
+            if count > int(item.get("episodes") or item.get("count") or 0):
                 was_pending = bool(item.get("pending"))
                 item["pending"] = False
                 gen = pool_strm_generate(body, host or "127.0.0.1:8099")
-                count = gen["count"]
+                count = gen.get("episodes") or count
+                item["count"] = gen["count"]
                 updates.append({"title": item.get("title"),
-                                "old": int(item.get("count") or 0),
+                                "old": int(item.get("episodes") or 0),
                                 "new": count, "pending": was_pending})
                 item["last_new"] = int(time.time())
         except Exception:  # noqa: BLE001  # 单部失败不影响其他,下轮再试
             continue
-        item["count"] = count
         item["episodes"] = count
         item["last_check"] = int(time.time())
         # 已完结且集数齐全:移出追剧列表
