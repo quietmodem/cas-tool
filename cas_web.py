@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.84"
+VERSION = "2.45.85"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -4030,7 +4030,7 @@ button.grey{font-weight:500}
 .wrap{padding-bottom:calc(56px + env(safe-area-inset-bottom))}
 .tabbar{overflow-x:auto;scrollbar-width:none}.tabbar::-webkit-scrollbar{display:none}
 .tabbtn{white-space:nowrap;padding:11px 10px}
-#followgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:10px;align-items:start;align-content:start}
+#poolentrylist{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}#poolentrylist details{border:1px solid #ddd;border-radius:8px;padding:6px}#followgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:10px;align-items:start;align-content:start}
 #poolgrid{display:flex!important;flex-wrap:wrap;gap:10px}
 #poolgrid>div,#followgrid>div{transition:transform .25s ease}
 #poolgrid>div:hover,#followgrid>div:hover{transform:scale(1.05)}
@@ -4889,6 +4889,7 @@ function renderPoolGrid(){
     '<div style="width:104px;cursor:pointer" onclick="poolOpenDetail('+i+')">'
     +'<div style="position:relative;width:104px;height:156px">'
     +(it.poster? '<img src="'+esc(it.poster)+'" referrerpolicy="no-referrer" loading="lazy" style="width:104px;height:156px;object-fit:cover;border-radius:6px;background:#ddd" onerror="this.style.display=\'none\'">' : '<div style="width:104px;height:156px;border-radius:6px;background:#ddd"></div>')
+    +(it.media_type==='tv'&&it.total_episodes? '<span style="position:absolute;left:4px;top:4px;background:rgba(0,0,0,.65);color:#fff;font-size:.7em;padding:1px 6px;border-radius:4px">'+(it.episode_count||0)+'/'+it.total_episodes+'</span>':'')
     +'<span style="position:absolute;left:4px;bottom:4px;display:flex;gap:3px">'
     +(poolBadge(it)? '<span style="background:rgba(0,0,0,.65);color:#fff;font-size:.7em;padding:1px 5px;border-radius:4px">'+esc(poolBadge(it))+'</span>':'')
     +(poolHdrBadge(it)? '<span style="background:#f5c518;color:#1a1a1a;font-size:.7em;font-weight:700;padding:1px 5px;border-radius:4px">'+esc(poolHdrBadge(it))+'</span>':'')
@@ -4973,6 +4974,8 @@ async function poolOpenDetail(i, season){
     html+='<div class="row"><button class="small grey" onclick="poolCheckAll(true)">全选</button>'
       +'<button class="small grey" onclick="poolCheckAll(false)">全不选</button>'
       +'<span class=mut>共 '+poolEntries.length+' 个源</span></div>';
+    if(meta.media_type==='tv'&&meta.total_episodes){ const _pct=Math.round((meta.episode_count||0)/meta.total_episodes*100); html+='<div style="height:6px;background:#ddd;border-radius:3px;margin:8px 0"><div style="height:6px;width:'+_pct+'%;background:#177245;border-radius:3px"></div></div><div class=mut>'+(meta.episode_count||0)+'/'+meta.total_episodes+' 集有源</div>'; }
+    html+='<div class="row"><label><input type="checkbox" id="poolreverse" style="width:auto" onchange="poolReverse()"> 倒序</label></div>';
     html+='<div class="row" style="margin:6px 0"><input id="pooldetailfilter" class="grow" placeholder="输入关键字筛选,多个关键字用空格分隔,如:S01E16 2160p" oninput="applyPoolFilter()">'
       +'<button class="small grey" onclick="poolClearFilter()">清除</button>'
       +'<span class=mut id="poolcount"></span></div>';
@@ -5063,6 +5066,7 @@ function copyFallback(t,done){
   catch(e){ prompt('复制直链',t); }
   document.body.removeChild(ta);
 }
+function poolReverse(){ const el=$('poolentrylist'); if(!el) return; [...el.children].reverse().forEach(c=>el.appendChild(c)); }
 function poolEpSel(ep,v){
   poolEntries.forEach((e,j)=>{ if((e.episode||0)===ep){
     const c=document.querySelector('.poolchk[data-i="'+j+'"]');
