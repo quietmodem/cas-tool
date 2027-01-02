@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.90"
+VERSION = "2.45.91"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -4935,7 +4935,7 @@ async function poolSearch(){
   $('poolmsg').innerHTML='<span class=mut>搜索「'+esc(q)+'」共 '+poolItems.length+' 条结果</span>';
   renderPoolGrid();
 }
-let poolDetailIdx=-1, poolDetailTitle='', poolDetailTmdb='', poolDetailType='';
+let poolDetailIdx=-1, poolDetailTitle='', poolDetailYear='', poolDetailTmdb='', poolDetailType='';
 async function poolOpenDetail(i, season){
   const it=poolItems[i]; if(!it) return;
   poolDetailIdx=i;
@@ -4956,7 +4956,7 @@ async function poolOpenDetail(i, season){
   if(!d.ok){ $('pooldetail').innerHTML='<span class=err>'+esc(d.msg)+'</span>'; return; }
   poolEntries=d.data.entries||[];
   const meta=d.data.meta||it;
-  poolDetailTitle=meta.title||it.title||''; poolDetailTmdb=it.tmdb_id||''; poolDetailType=it.media_type||'';
+  poolDetailTitle=meta.title||it.title||''; poolDetailYear=meta.year||it.year||''; poolDetailTmdb=it.tmdb_id||''; poolDetailType=it.media_type||'';
   let html='<div class="card" style="margin-top:10px"><h2>'+esc(meta.title||it.title)+'</h2>';
   html+='<div class=mut>'+esc(meta.year||it.year||'')+' · '+(meta.media_type==='tv'?'剧集':'电影')
     +(meta.total_episodes? ' · 共 '+meta.total_episodes+' 集':'')
@@ -5017,7 +5017,7 @@ async function poolOpenDetail(i, season){
 async function poolPlayMenu(j){
   const e=poolEntries[j]; const box=$('poolplay'+j);
   box.innerHTML=' <span class=mut>获取直链中…</span>';
-  const d=await api('/api/pool/playurl',{entry_id:e.entry_id,tmdb_id:poolDetailTmdb,media_type:poolDetailType,name:(poolDetailTitle? poolDetailTitle+'.':'')+e.name.replace(/\s*·\s*/g,'.').replace(/_hdr/i,'')});
+  const d=await api('/api/pool/playurl',{entry_id:e.entry_id,tmdb_id:poolDetailTmdb,media_type:poolDetailType,name:(poolDetailTitle? poolDetailTitle+(poolDetailYear?' ('+poolDetailYear+')':'')+'.':'')+e.name.replace(/\s*·\s*/g,'.').replace(/_hdr/i,'')});
   if(!d.ok){ box.innerHTML=' <span class=err>'+esc(d.msg)+'</span>'; return; }
   const u=d.data.url;
   box.innerHTML=' <button class="small green" onclick="poolPlayInBrowser(\''+u+'\')">浏览器</button>'
