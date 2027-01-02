@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.83"
+VERSION = "2.45.84"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -4026,7 +4026,7 @@ button.grey{font-weight:500}
 .tabbtn{font-size:14px;font-weight:600}
 .tabbtn.on{color:#177245}
 .card button{margin:4px 4px 4px 0}
-.row button{margin:0}
+.row button{margin:0}.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.row button{white-space:nowrap;flex:0 0 auto}#followgrid .mut{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .wrap{padding-bottom:calc(56px + env(safe-area-inset-bottom))}
 .tabbar{overflow-x:auto;scrollbar-width:none}.tabbar::-webkit-scrollbar{display:none}
 .tabbtn{white-space:nowrap;padding:11px 10px}
