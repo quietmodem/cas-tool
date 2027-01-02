@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.86"
+VERSION = "2.45.87"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -2627,6 +2627,8 @@ def strm_follow_check_once(host=""):
         except Exception:  # noqa: BLE001  # 单部失败不影响其他,下轮再试
             continue
         item["episodes"] = count
+        if item.get("count") and count and item["count"]>count*2:
+            item["count"]=count
         item["last_check"] = int(time.time())
         # 已完结且集数齐全:移出追剧列表
         if (item.get("media_type") == "tv" and count > 0
