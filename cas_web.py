@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cas_tool as ct
 
-VERSION = "2.45.88"
+VERSION = "2.45.89"
 PORT = int(os.environ.get("PORT", "8099"))
 DATA_DIR = os.environ.get("CAS_DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 WEB_PASSWORD = os.environ.get("WEB_PASSWORD", "")
@@ -2612,7 +2612,7 @@ def strm_follow_check_once(host=""):
                 "media_type": item.get("media_type"),
                 "title": item.get("title"), "year": item.get("year")}
         try:
-            _eps = len({e.get("episode") for e in _pool_best_entries(body) if e.get("episode")})
+            _eps = len({(s,ep) for s,ep,e in _pool_best_entries(body) if ep})
             count = _eps or len(_pool_best_entries(body))
             if count > int(item.get("episodes") or item.get("count") or 0):
                 was_pending = bool(item.get("pending"))
